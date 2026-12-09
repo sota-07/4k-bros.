@@ -1,6 +1,6 @@
 // ゲームの中身（物理・当たり判定・状態）。描画や DOM には触らない。
-import { type Report, makeReport } from './grading';
-import { type Level, TILE, Tile, tileAt } from './level';
+import { type Penalty, type Report, makeReport } from './grading';
+import { type ItemKind, type Level, TILE, Tile, isSolidTile, tileAt } from './level';
 
 export interface InputState {
   left: boolean;
@@ -55,6 +55,24 @@ export const P = {
   hurtTime: 0.35,
   /** 被弾後の無敵時間 */
   invulnTime: 1.5,
+  /** 二度寝ふとんの上：速さ・ジャンプの倍率と、被弾するまでの時間 */
+  futonSpeedMul: 0.5,
+  futonJumpMul: 0.6,
+  futonHitTime: 1.6,
+  /** スマホ頭の引き寄せ */
+  pullRange: 110,
+  /** 引き寄せの強さ（何もしないとこの速さでスマホ頭へ流される） */
+  pullSpeed: 55,
+  /** 寝坊の足場：鳴ってから消えるまで / 消えてから戻るまで */
+  alarmRing: 0.7,
+  alarmGone: 2.5,
+};
+
+/** 投げたときの飛び方（アイテムごと） */
+const THROW: Record<ItemKind, { vx: number; vy: number; vyUp: number; gravity: number; w: number; h: number; name: string }> = {
+  kakomon: { vx: 240, vy: -110, vyUp: -330, gravity: 1, w: 22, h: 14, name: 'つかんだ！' },
+  energy: { vx: 290, vy: -60, vyUp: -300, gravity: 0.3, w: 8, h: 13, name: 'エナジー！' },
+  megavita: { vx: 170, vy: -280, vyUp: -360, gravity: 1, w: 9, h: 15, name: 'メガビタ！' },
 };
 
 export interface Body {
@@ -89,11 +107,19 @@ export interface Player extends Body {
   hurt: number;
   /** 無敵の残り時間（点滅） */
   invuln: number;
+  /** 二度寝ふとんの上にいるか / 続けて乗っている時間 */
+  onFuton: boolean;
+  futonTime: number;
+  /** 引き寄せているスマホ頭（演出用） */
+  pulledBy: Enemy | null;
   /** アニメーション用 */
   runTime: number;
 }
 
 export interface Item extends Body {
+  kind: ItemKind;
+  /** ドリンクは敵に当たるとなくなる */
+  consumed: boolean;
   spawnX: number;
   spawnY: number;
   thrown: boolean;
@@ -101,7 +127,7 @@ export interface Item extends Body {
 }
 
 export interface Enemy {
-  kind: 'suima' | 'sake';
+  kind: 'suima' | 'sake' | 'smaho';
   x: number;
   y: number;
   w: number;
@@ -120,6 +146,16 @@ export interface Coin {
   x: number;
   y: number;
   taken: boolean;
+}
+
+/** 寝坊の足場 */
+export interface AlarmPlatform {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  state: 'idle' | 'ringing' | 'gone';
+  t: number;
 }
 
 export interface Checkpoint {
@@ -145,8 +181,6 @@ export type Phase = 'intro' | 'play' | 'fall' | 'clear';
 
 const INTRO_TIME = 1.8;
 const FALL_TIME = 0.8;
-/** 穴・トゲは被弾何回分か */
-export const FALL_HITS = 2;
 
 // リザルト演出の時間配分（秒）
 export const RESULT = {
@@ -174,11 +208,10 @@ export class Game {
   phase: Phase = 'intro';
   phaseTime = 0;
   time = 0;
-  /** 被弾回数（穴・トゲは 2 回分） */
-  hits = 0;
-  /** 穴・トゲに落ちた回数 */
-  falls = 0;
+  /** 被弾と転落の記録（起きた順） */
+  penalties: Penalty[] = [];
   player!: Player;
+  platforms: AlarmPlatform[] = [];
   items: Item[] = [];
   enemies: Enemy[] = [];
   coins: Coin[] = [];
@@ -204,8 +237,8 @@ export class Game {
     this.checkpoints = [];
     this.particles = [];
     this.time = 0;
-    this.hits = 0;
-    this.falls = 0;
+    this.penalties = [];
+    this.platforms = [];
     this.result = null;
     for (const e of L.entities) {
       const px = e.x * TILE;
@@ -221,12 +254,21 @@ export class Game {
         case 'attendance':
           this.coins.push({ required: e.kind === 'required', x: px + TILE / 2, y: py + TILE / 2, taken: false });
           break;
-        case 'kakomon': {
-          const x = px + TILE / 2 - 11;
-          const y = py + TILE - 14;
-          this.items.push({ x, y, w: 22, h: 14, vx: 0, vy: 0, remX: 0, remY: 0, spawnX: x, spawnY: y, thrown: false, carried: false });
+        case 'item': {
+          const spec = THROW[e.item];
+          const x = px + TILE / 2 - Math.floor(spec.w / 2);
+          const y = py + TILE - spec.h;
+          this.items.push({ kind: e.item, consumed: false, x, y, w: spec.w, h: spec.h, vx: 0, vy: 0, remX: 0, remY: 0, spawnX: x, spawnY: y, thrown: false, carried: false });
           break;
         }
+        case 'smaho':
+          this.enemies.push(makeEnemy('smaho', px + TILE / 2, py + TILE, e.minX * TILE, (e.maxX + 1) * TILE));
+          break;
+        case 'alarm':
+          this.platforms.push({ x: px, y: py, w: e.w * TILE, h: 6, state: 'idle', t: 0 });
+          break;
+        case 'decor':
+          break;
         case 'suima':
           this.enemies.push(makeEnemy('suima', px + TILE / 2, py + TILE, e.minX * TILE, (e.maxX + 1) * TILE));
           break;
@@ -250,7 +292,7 @@ export class Game {
       facing: 1, onGround: false, coyote: 0, jumpBuffer: 0, varJump: false,
       canDash: true, dashTimer: 0, dashDirX: 0, dashDirY: 0, wallLock: 0,
       climbing: false, grabCooldown: 0, stamina: P.stamina, wallSliding: false,
-      carrying: null, hurt: 0, invuln: 0, runTime: 0,
+      carrying: null, hurt: 0, invuln: 0, onFuton: false, futonTime: 0, pulledBy: null, runTime: 0,
     };
   }
 
@@ -259,6 +301,12 @@ export class Game {
   }
   get requiredTaken(): number {
     return this.coins.filter((c) => c.required && c.taken).length;
+  }
+  get hits(): number {
+    return this.penalties.filter((x) => x === 'hit').length;
+  }
+  get falls(): number {
+    return this.penalties.filter((x) => x === 'fall').length;
   }
   get attendanceTaken(): number {
     return this.coins.filter((c) => !c.required && c.taken).length;
@@ -320,6 +368,7 @@ export class Game {
 
     this.updateItems(dt);
     this.updateEnemies(dt);
+    this.updatePlatforms(dt);
     this.updateParticles(dt);
     this.prev = { ...input };
   }
@@ -337,6 +386,19 @@ export class Game {
     const my = (input.down ? 1 : 0) - (input.up ? 1 : 0);
 
     p.onGround = this.isOnGround(p);
+    // ── 二度寝ふとん ──
+    p.onFuton = p.onGround && this.futonUnder(p);
+    if (p.onFuton && p.invuln <= 0) {
+      p.futonTime += dt;
+      if (Math.random() < 0.05) this.particles.push({ x: p.x + p.w / 2 + 6, y: p.y - 4, vx: 10, vy: -25, life: 1, maxLife: 1, color: '#cfd8ff', size: 0, gravity: 0, text: 'z' });
+      if (p.futonTime >= P.futonHitTime) {
+        p.futonTime = 0;
+        this.takeHit(null);
+        return;
+      }
+    } else if (!p.onFuton) {
+      p.futonTime = Math.max(0, p.futonTime - dt * 2);
+    }
     if (p.onGround) {
       p.coyote = P.coyote;
       p.stamina = P.stamina;
@@ -357,13 +419,13 @@ export class Game {
       if (p.carrying) {
         this.throwItem(p, mx, my);
       } else {
-        const it = this.items.find((i) => !i.carried && overlap(expand(p, 6), i));
+        const it = this.items.find((i) => !i.carried && !i.consumed && overlap(expand(p, 6), i));
         if (it) {
           it.carried = true;
           it.thrown = false;
           it.vx = it.vy = 0;
           p.carrying = it;
-          this.popText(p.x + p.w / 2, p.y - 6, 'つかんだ！', '#fff6c8');
+          this.popText(p.x + p.w / 2, p.y - 6, THROW[it.kind].name, '#fff6c8');
         }
       }
     }
@@ -415,7 +477,7 @@ export class Game {
       this.updateClimb(p, dt, my, mx, touchDir);
     } else {
       // ── 横移動 ──
-      const target = mx * P.run;
+      const target = mx * P.run * (p.onFuton ? P.futonSpeedMul : 1) + this.pullDrift(p);
       let accel = p.onGround ? P.groundAccel : P.airAccel;
       if (p.wallLock > 0) accel *= 0.25;
       if (!p.onGround && Math.abs(p.vx) > P.run && Math.sign(p.vx) === mx) {
@@ -529,7 +591,7 @@ export class Game {
   private doJump(p: Player): void {
     p.jumpBuffer = 0;
     p.coyote = 0;
-    p.vy = -P.jump * (p.carrying ? P.carryJumpMul : 1);
+    p.vy = -P.jump * (p.carrying ? P.carryJumpMul : 1) * (p.onFuton ? P.futonJumpMul : 1);
     p.varJump = true;
     p.onGround = false;
     p.grabCooldown = P.grabCooldown;
@@ -563,8 +625,9 @@ export class Game {
       return;
     }
     const dir = mx !== 0 ? mx : p.facing;
-    it.vx = dir * 240 + p.vx * 0.3;
-    it.vy = my < 0 ? -330 : -110;
+    const spec = THROW[it.kind];
+    it.vx = dir * spec.vx + p.vx * 0.3;
+    it.vy = my < 0 ? spec.vyUp : spec.vy;
     it.thrown = true;
     it.remX = it.remY = 0;
   }
@@ -626,10 +689,10 @@ export class Game {
   }
 
   /** 敵に当たった：吹っ飛んで被弾回数 +1（死なない） */
-  private takeHit(e: Enemy): void {
+  private takeHit(e: Enemy | null): void {
     const p = this.player;
-    this.hits++;
-    const dir = p.x + p.w / 2 < e.x ? -1 : 1;
+    this.penalties.push('hit');
+    const dir = e ? (p.x + p.w / 2 < e.x ? -1 : 1) : -p.facing;
     p.vx = dir * P.hurtKnockX;
     p.vy = -P.hurtKnockY;
     p.remX = p.remY = 0;
@@ -641,14 +704,13 @@ export class Game {
     this.dropCarried();
     this.shake = 0.25;
     this.scatterAttendance(p.x + p.w / 2, p.y + p.h / 2, 5);
-    this.popText(p.x + p.w / 2, p.y - 10, `被弾！ ×${this.hits}`, '#ff8a8a');
+    this.popText(p.x + p.w / 2, p.y - 10, e ? `被弾！ ×${this.hits}` : '二度寝…！', '#ff8a8a');
   }
 
   /** 穴・トゲ：チェックポイントに戻されて、被弾 2 回分 */
   private fall(): void {
     const p = this.player;
-    this.hits += FALL_HITS;
-    this.falls++;
+    this.penalties.push('fall');
     this.shake = 0.3;
     this.burst(p.x + p.w / 2, Math.min(p.y + p.h / 2, this.level.height * TILE), 20, '#ffffff');
     this.scatterAttendance(p.x + p.w / 2, Math.min(p.y, this.level.height * TILE - 20), 8);
@@ -684,7 +746,11 @@ export class Game {
       it.x = it.spawnX;
       it.y = it.spawnY;
       it.vx = it.vy = 0;
-      it.carried = it.thrown = false;
+      it.carried = it.thrown = it.consumed = false;
+    }
+    for (const pl of this.platforms) {
+      pl.state = 'idle';
+      pl.t = 0;
     }
     for (const e of this.enemies) {
       e.alive = true;
@@ -707,7 +773,7 @@ export class Game {
       requiredTotal: this.requiredTotal,
       time: this.time,
       targetTime: this.level.targetTime,
-      hits: this.hits,
+      penalties: [...this.penalties],
     });
     this.burst(this.goal.x + 14, this.goal.y + 10, 30, '#ffe066');
     this.setPhase('clear');
@@ -717,8 +783,8 @@ export class Game {
 
   private updateItems(dt: number): void {
     for (const it of this.items) {
-      if (it.carried) continue;
-      it.vy = Math.min(P.maxFall, it.vy + P.gravity * dt);
+      if (it.carried || it.consumed) continue;
+      it.vy = Math.min(P.maxFall, it.vy + P.gravity * (it.thrown ? THROW[it.kind].gravity : 1) * dt);
       const grounded = this.solidRect(it.x, it.y + it.h, it.w, 1) || this.oneWayBelow(it);
       if (grounded && it.vy >= 0) it.vx = approach(it.vx, 0, (it.thrown ? 500 : 900) * dt);
       this.moveX(it, it.vx * dt, () => {
@@ -735,9 +801,17 @@ export class Game {
             e.alive = false;
             it.vx = -it.vx * 0.4;
             it.vy = -140;
+            // ドリンクは当たったらなくなる（飲ませた）
+            if (it.kind !== 'kakomon') {
+              it.consumed = true;
+              this.burst(it.x + it.w / 2, it.y + it.h / 2, 10, it.kind === 'energy' ? '#7dff9a' : '#ffb347');
+            }
             this.shake = 0.15;
-            this.burst(e.x, e.y - e.h / 2, 18, e.kind === 'suima' ? '#b9a6ff' : '#ffd0e0');
-            this.popText(e.x, e.y - e.h - 6, e.kind === 'suima' ? '目が覚めた！' : 'しらふ！', '#ffffff');
+            const color = e.kind === 'suima' ? '#b9a6ff' : e.kind === 'smaho' ? '#9fe0ff' : '#ffd0e0';
+            const text = e.kind === 'suima' ? '目が覚めた！' : e.kind === 'smaho' ? '画面オフ！' : 'しらふ！';
+            this.burst(e.x, e.y - e.h / 2, 18, color);
+            this.popText(e.x, e.y - e.h - 6, text, '#ffffff');
+            break;
           }
         }
       }
@@ -754,8 +828,8 @@ export class Game {
     for (const e of this.enemies) {
       e.t += dt;
       if (!e.alive) continue;
-      if (e.kind === 'suima') {
-        e.x += e.dir * 22 * dt;
+      if (e.kind === 'suima' || e.kind === 'smaho') {
+        e.x += e.dir * (e.kind === 'smaho' ? 26 : 22) * dt;
         if (e.x + e.w / 2 > e.maxX) {
           e.x = e.maxX - e.w / 2;
           e.dir = -1;
@@ -794,13 +868,64 @@ export class Game {
 
   // ───────────── 当たり判定 ─────────────
 
+  /** スマホ頭の近くにいると、そっちへ引き寄せられる */
+  private pullDrift(p: Player): number {
+    p.pulledBy = null;
+    let drift = 0;
+    const cx = p.x + p.w / 2;
+    const cy = p.y + p.h / 2;
+    for (const e of this.enemies) {
+      if (!e.alive || e.kind !== 'smaho') continue;
+      const dx = e.x - cx;
+      const dy = e.y - e.h / 2 - cy;
+      if (Math.abs(dx) > P.pullRange || Math.abs(dy) > 56) continue;
+      const strength = 1 - (Math.abs(dx) / P.pullRange) * 0.5;
+      drift += Math.sign(dx) * P.pullSpeed * strength;
+      p.pulledBy = e;
+    }
+    return drift;
+  }
+
+  /** 足元が二度寝ふとんか */
+  private futonUnder(b: Body): boolean {
+    const bottom = b.y + b.h;
+    if (bottom % TILE !== 0) return false;
+    const ty = bottom / TILE;
+    const tx0 = Math.floor(b.x / TILE);
+    const tx1 = Math.floor((b.x + b.w - 1) / TILE);
+    for (let tx = tx0; tx <= tx1; tx++) if (tileAt(this.level, tx, ty) === Tile.Futon) return true;
+    return false;
+  }
+
+  private updatePlatforms(dt: number): void {
+    const p = this.player;
+    for (const pl of this.platforms) {
+      pl.t += dt;
+      if (pl.state === 'idle') {
+        const standing = this.phase === 'play' && p.onGround && p.y + p.h === pl.y && p.x < pl.x + pl.w && p.x + p.w > pl.x;
+        if (standing) {
+          pl.state = 'ringing';
+          pl.t = 0;
+        }
+      } else if (pl.state === 'ringing') {
+        if (pl.t >= P.alarmRing) {
+          pl.state = 'gone';
+          pl.t = 0;
+        }
+      } else if (pl.t >= P.alarmGone && !overlap(p, { x: pl.x, y: pl.y - 2, w: pl.w, h: pl.h + 4 })) {
+        pl.state = 'idle';
+        pl.t = 0;
+      }
+    }
+  }
+
   solidRect(x: number, y: number, w: number, h: number): boolean {
     const tx0 = Math.floor(x / TILE);
     const tx1 = Math.floor((x + w - 1) / TILE);
     const ty0 = Math.floor(y / TILE);
     const ty1 = Math.floor((y + h - 1) / TILE);
     for (let ty = ty0; ty <= ty1; ty++)
-      for (let tx = tx0; tx <= tx1; tx++) if (tileAt(this.level, tx, ty) === Tile.Solid) return true;
+      for (let tx = tx0; tx <= tx1; tx++) if (isSolidTile(tileAt(this.level, tx, ty))) return true;
     return false;
   }
 
@@ -813,9 +938,12 @@ export class Game {
       const tx1 = Math.floor((b.x + b.w - 1) / TILE);
       for (let tx = tx0; tx <= tx1; tx++) if (tileAt(this.level, tx, ty) === Tile.OneWay) return true;
     }
+    for (const pl of this.platforms) {
+      if (pl.state !== 'gone' && bottom === pl.y && b.x < pl.x + pl.w && b.x + b.w > pl.x) return true;
+    }
     if (b === this.player) {
       for (const it of this.items) {
-        if (it.carried || it.thrown) continue;
+        if (it.carried || it.thrown || it.consumed) continue;
         if (bottom === it.y && b.x < it.x + it.w && b.x + b.w > it.x) return true;
       }
     }
@@ -875,9 +1003,9 @@ export class Game {
   }
 }
 
-function makeEnemy(kind: 'suima' | 'sake', cx: number, bottom: number, minX: number, maxX: number): Enemy {
-  const w = kind === 'suima' ? 24 : 16;
-  const h = kind === 'suima' ? 28 : 24;
+function makeEnemy(kind: Enemy['kind'], cx: number, bottom: number, minX: number, maxX: number): Enemy {
+  const w = kind === 'suima' ? 24 : kind === 'smaho' ? 14 : 16;
+  const h = kind === 'suima' ? 28 : kind === 'smaho' ? 30 : 24;
   return { kind, x: cx, y: bottom, w, h, baseX: cx, baseY: bottom, minX, maxX, dir: -1, alive: true, t: 0 };
 }
 

@@ -11,12 +11,21 @@ export const GRADING = {
   /** 目標タイムの何倍で試験点が 0 になるか */
   zeroTimeRatio: 2,
   /** 被弾 1 回で、リザルトで減る出席コインの枚数 */
-  coinsLostPerHit: 5,
+  coinsLostPerHit: 2,
+  /** 穴・トゲに落ちたときに減る枚数 */
+  coinsLostPerFall: 4,
   /** ステージ 1 つで取れる単位数（F だと 0） */
   creditsPerStage: 2,
 };
 
 export type Grade = 'S' | 'A' | 'B' | 'C' | 'F';
+
+/** 減点の原因：被弾（敵・二度寝）か、転落（穴・トゲ） */
+export type Penalty = 'hit' | 'fall';
+
+export function coinsLost(p: Penalty): number {
+  return p === 'fall' ? GRADING.coinsLostPerFall : GRADING.coinsLostPerHit;
+}
 
 /** 点数 → 評価。上から順に、この点数以上ならこの評価 */
 export const GRADE_TABLE: { min: number; grade: Grade; gp: number }[] = [
@@ -34,8 +43,8 @@ export interface StageStats {
   requiredTotal: number;
   time: number;
   targetTime: number;
-  /** 被弾回数（穴・トゲは 2 回分で数えた後の値） */
-  hits: number;
+  /** 被弾・転落の記録（起きた順） */
+  penalties: Penalty[];
 }
 
 export interface Score {
@@ -53,7 +62,7 @@ export interface Report {
   stats: StageStats;
   /** 被弾する前の成績 */
   before: Score;
-  /** 被弾を 1 回ずつ反映した成績（steps[i] は i+1 回目まで反映したもの） */
+  /** 被弾・転落を 1 つずつ反映した成績（steps[i] は i+1 個目まで反映したもの） */
   steps: Score[];
   /** 最終成績 */
   after: Score;
@@ -93,8 +102,8 @@ export function makeReport(stats: StageStats): Report {
   const before = scoreWith(stats, stats.attendance);
   const steps: Score[] = [];
   let att = stats.attendance;
-  for (let i = 0; i < stats.hits; i++) {
-    att = Math.max(0, att - GRADING.coinsLostPerHit);
+  for (const pen of stats.penalties) {
+    att = Math.max(0, att - coinsLost(pen));
     steps.push(scoreWith(stats, att));
   }
   return { stats, before, steps, after: steps[steps.length - 1] ?? before };

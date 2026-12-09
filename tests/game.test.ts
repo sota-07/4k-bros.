@@ -94,7 +94,7 @@ describe('試験ステージ', () => {
     };
     const ng = jumpAcross(false);
     expect(ng.phase).toBe('fall');
-    expect(ng.hits).toBe(2);
+    expect(ng.falls).toBe(1);
     const ok = jumpAcross(true);
     expect(ok.phase).toBe('play');
     expect(ok.hits).toBe(0);
@@ -207,7 +207,7 @@ describe('試験ステージ', () => {
 
   it('ゴールすると、被弾前と被弾後の成績が出る', () => {
     const g = setup(143, 14);
-    g.hits = 3;
+    g.penalties = ['hit', 'hit', 'fall'];
     run(g, 120, () => ({ right: true }));
     expect(g.phase).toBe('clear');
     const r = g.result!;
@@ -218,7 +218,7 @@ describe('試験ステージ', () => {
 
   it('リザルト演出は 1 回ずつ被弾を反映し、ボタンで最後まで飛ばせる', () => {
     const g = setup(143, 14);
-    g.hits = 4;
+    g.penalties = ['hit', 'hit', 'hit', 'hit'];
     run(g, 120, () => ({ right: true }));
     expect(g.resultView()!.applied).toBe(0);
     for (let i = 0; i < 60 * 2.5; i++) g.update(DT, emptyInput());
@@ -232,14 +232,14 @@ describe('試験ステージ', () => {
     expect(g.phase).toBe('clear');
   });
 
-  it('穴に落ちるとチェックポイントに戻され、被弾 2 回分。集めた出席は減らない', () => {
+  it('穴に落ちるとチェックポイントに戻され、転落 1 回として記録。集めた出席はその場では減らない', () => {
     const g = setup(3, 20);
     const coin = g.coins.find((c) => !c.required)!;
     coin.taken = true;
     g.player.y = 30 * TILE;
     g.update(DT, emptyInput());
     expect(g.phase).toBe('fall');
-    expect(g.hits).toBe(2);
+    expect(g.falls).toBe(1);
     for (let i = 0; i < 60; i++) g.update(DT, emptyInput());
     expect(g.phase).toBe('play');
     expect(coin.taken).toBe(true);

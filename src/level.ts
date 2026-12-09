@@ -8,19 +8,36 @@ export const enum Tile {
   OneWay = 2,
   /** 赤点トゲ。触れるとアウト */
   Spike = 3,
+  /** 二度寝ふとん（乗れる床。上にいると動きが鈍り、長くいると被弾） */
+  Futon = 4,
 }
+
+/** 体がぶつかる（通り抜けられない）マスか */
+export function isSolidTile(t: Tile): boolean {
+  return t === Tile.Solid || t === Tile.Futon;
+}
+
+export type ItemKind = 'kakomon' | 'energy' | 'megavita';
+export type DecorKind = 'bench' | 'lamp' | 'board' | 'bike' | 'sakura';
 
 export type EntitySpec =
   | { kind: 'start'; x: number; y: number }
   | { kind: 'checkpoint'; x: number; y: number }
   | { kind: 'required'; x: number; y: number }
   | { kind: 'attendance'; x: number; y: number }
-  | { kind: 'kakomon'; x: number; y: number }
+  | { kind: 'item'; item: ItemKind; x: number; y: number }
   | { kind: 'suima'; x: number; y: number; minX: number; maxX: number }
+  | { kind: 'smaho'; x: number; y: number; minX: number; maxX: number }
   | { kind: 'sake'; x: number; y: number }
+  /** 寝坊の足場：乗ると目覚ましが鳴って、少しすると消える（w マス幅） */
+  | { kind: 'alarm'; x: number; y: number; w: number }
+  /** 見た目だけの飾り */
+  | { kind: 'decor'; decor: DecorKind; x: number; y: number }
   | { kind: 'goal'; x: number; y: number };
 
 export interface Level {
+  /** 背景の雰囲気 */
+  theme: 'test' | 'spring';
   name: string;
   subtitle: string;
   hint: string;
@@ -40,7 +57,7 @@ export function tileAt(level: Level, tx: number, ty: number): Tile {
   return level.tiles[ty * level.width + tx] as Tile;
 }
 
-class LevelBuilder {
+export class LevelBuilder {
   readonly tiles: Uint8Array;
   readonly entities: EntitySpec[] = [];
   constructor(
@@ -113,7 +130,7 @@ export function buildTestStage(): Level {
   b.ground(86, 115, 14);
   b.fill(96, 0, 108, 10); // 天井（通路の高さ 3 マス）
   b.add({ kind: 'checkpoint', x: 88, y: 13 });
-  b.add({ kind: 'kakomon', x: 91, y: 13 });
+  b.add({ kind: 'item', item: 'kakomon', x: 91, y: 13 });
   b.add({ kind: 'suima', x: 103, y: 13, minX: 98, maxX: 107 });
   b.attendance([[93, 13], [95, 13], [99, 12], [101, 12], [105, 12], [107, 12], [109, 13], [113, 13], [114, 13]]);
 
@@ -134,6 +151,7 @@ export function buildTestStage(): Level {
   b.attendance([[138, 13], [140, 13], [142, 13]]);
 
   return {
+    theme: 'test',
     name: '試験ステージ',
     subtitle: '操作チェック',
     hint: '敵に当たると、リザルトで出席がぶっとぶ',

@@ -1,11 +1,13 @@
 import { Game } from './game';
 import { Input } from './input';
 import { buildTestStage } from './level';
+import { buildYear1 } from './stages/year1';
 import { Renderer, cssVar } from './render';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
-const game = new Game(buildTestStage());
+// #test で操作テスト用の試験ステージ、それ以外は 1 年ステージ
+const game = new Game(location.hash === '#test' ? buildTestStage() : buildYear1());
 const input = new Input(canvas);
 const renderer = new Renderer(ctx);
 const portraitTouch = matchMedia('(orientation: portrait) and (pointer: coarse)');

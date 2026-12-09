@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { GRADING, type StageStats, gradeOf, makeReport, timePoints } from '../src/grading';
 
 const base: StageStats = {
-  attendance: 50, attendanceTotal: 50, required: 3, requiredTotal: 3, time: 50, targetTime: 60, hits: 0,
+  attendance: 50, attendanceTotal: 50, required: 3, requiredTotal: 3, time: 50, targetTime: 60, penalties: [],
 };
 
 describe('成績の計算', () => {
@@ -38,14 +38,14 @@ describe('成績の計算', () => {
     expect(r2.before.grade).toBe('A');
   });
 
-  it('被弾 1 回ごとに出席コインが 5 枚ずつ減り、0 より下にはならない', () => {
-    const r = makeReport({ ...base, attendance: 12, hits: 4 });
-    expect(r.steps.map((s) => s.attendance)).toEqual([7, 2, 0, 0]);
+  it('被弾で 2 枚、転落で 4 枚減り、0 より下にはならない', () => {
+    const r = makeReport({ ...base, attendance: 9, penalties: ['hit', 'fall', 'hit', 'fall'] });
+    expect(r.steps.map((s) => s.attendance)).toEqual([7, 3, 1, 0]);
     expect(r.after.attendance).toBe(0);
   });
 
   it('被弾しすぎると F で単位 0（単位がぶっとぶ）', () => {
-    const r = makeReport({ ...base, required: 1, time: 70, hits: 10 });
+    const r = makeReport({ ...base, required: 1, time: 70, penalties: ['fall', 'fall', 'fall', 'fall', 'fall', 'fall', 'fall', 'fall', 'fall', 'hit'] });
     expect(r.before.grade).not.toBe('F');
     expect(r.after.grade).toBe('F');
     expect(r.after.credits).toBe(0);
