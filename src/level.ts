@@ -1,0 +1,141 @@
+// ステージの地形と配置物。1マス = 16px。
+export const TILE = 16;
+
+export const enum Tile {
+  Empty = 0,
+  Solid = 1,
+  /** 下からすり抜けて乗れる足場（机） */
+  OneWay = 2,
+  /** 赤点トゲ。触れるとアウト */
+  Spike = 3,
+}
+
+export type EntitySpec =
+  | { kind: 'start'; x: number; y: number }
+  | { kind: 'checkpoint'; x: number; y: number }
+  | { kind: 'required'; x: number; y: number }
+  | { kind: 'elective'; x: number; y: number }
+  | { kind: 'kakomon'; x: number; y: number }
+  | { kind: 'suima'; x: number; y: number; minX: number; maxX: number }
+  | { kind: 'sake'; x: number; y: number }
+  | { kind: 'goal'; x: number; y: number };
+
+export interface Level {
+  name: string;
+  subtitle: string;
+  hint: string;
+  /** S 評価の目標タイム（秒） */
+  targetTime: number;
+  width: number;
+  height: number;
+  tiles: Uint8Array;
+  /** 座標はすべてマス単位 */
+  entities: EntitySpec[];
+}
+
+export function tileAt(level: Level, tx: number, ty: number): Tile {
+  // 左右と上は壁あつかい、下は穴（落ちるとアウト）
+  if (tx < 0 || tx >= level.width || ty < 0) return Tile.Solid;
+  if (ty >= level.height) return Tile.Empty;
+  return level.tiles[ty * level.width + tx] as Tile;
+}
+
+class LevelBuilder {
+  readonly tiles: Uint8Array;
+  readonly entities: EntitySpec[] = [];
+  constructor(
+    readonly width: number,
+    readonly height: number,
+  ) {
+    this.tiles = new Uint8Array(width * height);
+  }
+  /** x0..x1, y0..y1（両端含む）を埋める */
+  fill(x0: number, y0: number, x1: number, y1: number, t: Tile = Tile.Solid): this {
+    for (let y = y0; y <= y1; y++)
+      for (let x = x0; x <= x1; x++)
+        if (x >= 0 && x < this.width && y >= 0 && y < this.height) this.tiles[y * this.width + x] = t;
+    return this;
+  }
+  /** 地面: 上面が y、下端まで埋める */
+  ground(x0: number, x1: number, y: number): this {
+    return this.fill(x0, y, x1, this.height - 1);
+  }
+  add(e: EntitySpec): this {
+    this.entities.push(e);
+    return this;
+  }
+  electives(points: [number, number][]): this {
+    for (const [x, y] of points) this.add({ kind: 'elective', x, y });
+    return this;
+  }
+}
+
+/** 操作テスト用の試験ステージ */
+export function buildTestStage(): Level {
+  const W = 152;
+  const H = 24;
+  const b = new LevelBuilder(W, H);
+
+  // ── 1. スタート：走る・跳ぶ ──
+  b.ground(0, 38, 20);
+  b.fill(10, 18, 11, 19);
+  b.fill(16, 17, 18, 19);
+  b.fill(22, 16, 23, 16, Tile.OneWay).fill(26, 15, 28, 15, Tile.OneWay);
+  b.add({ kind: 'start', x: 3, y: 19 });
+  b.electives([
+    [7, 18], [8, 17], [9, 16], [13, 16], [14, 15], [17, 15], [22, 14], [27, 13],
+  ]);
+
+  // ── 2. 壁ジャンプの縦穴 ──
+  // 左の壁（下はくぐれる）と、右の高台のあいだを壁ジャンプで登る
+  b.fill(33, 9, 34, 16);
+  b.ground(39, 52, 10);
+  b.add({ kind: 'required', x: 36, y: 8 });
+  b.electives([[36, 17], [37, 14], [36, 12]]);
+  b.add({ kind: 'checkpoint', x: 42, y: 9 });
+
+  // ── 3. ダッシュで越える谷 ──
+  b.ground(53, 60, 15).fill(53, 14, 60, 14, Tile.Spike);
+  b.ground(61, 77, 10);
+  b.electives([[55, 7], [57, 6], [59, 7]]);
+  b.add({ kind: 'checkpoint', x: 65, y: 9 });
+
+  // ── 4. つかんで登る高い壁 ──
+  b.ground(78, 85, 2);
+  b.add({ kind: 'required', x: 82, y: 1 });
+  b.electives([[77, 6], [77, 4]]);
+
+  // ── 5. 過去問を投げて睡魔を倒す通路 ──
+  b.ground(86, 115, 14);
+  b.fill(96, 0, 108, 10); // 天井（通路の高さ 3 マス）
+  b.add({ kind: 'checkpoint', x: 88, y: 13 });
+  b.add({ kind: 'kakomon', x: 91, y: 13 });
+  b.add({ kind: 'suima', x: 103, y: 13, minX: 98, maxX: 107 });
+  b.electives([[99, 12], [101, 12], [105, 12], [107, 12]]);
+
+  // ── 6. 酒が漂う机の足場 ──
+  b.add({ kind: 'checkpoint', x: 111, y: 13 });
+  b.ground(116, 135, 18).fill(116, 17, 135, 17, Tile.Spike);
+  b.fill(119, 12, 121, 12, Tile.OneWay);
+  b.fill(125, 10, 127, 10, Tile.OneWay);
+  b.fill(131, 12, 133, 12, Tile.OneWay);
+  b.add({ kind: 'sake', x: 123, y: 9 });
+  b.add({ kind: 'sake', x: 129, y: 11 });
+  b.add({ kind: 'required', x: 126, y: 7 });
+  b.electives([[120, 10], [132, 10]]);
+
+  // ── ゴール ──
+  b.ground(136, W - 1, 14);
+  b.add({ kind: 'goal', x: 146, y: 13 });
+
+  return {
+    name: '試験ステージ',
+    subtitle: '操作チェック',
+    hint: '過去問は投げると睡魔に効く',
+    targetTime: 60,
+    width: W,
+    height: H,
+    tiles: b.tiles,
+    entities: b.entities,
+  };
+}

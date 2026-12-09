@@ -1,0 +1,826 @@
+// ゲームの中身（物理・当たり判定・状態）。描画や DOM には触らない。
+import { type Level, TILE, Tile, tileAt } from './level';
+
+export interface InputState {
+  left: boolean;
+  right: boolean;
+  up: boolean;
+  down: boolean;
+  jump: boolean;
+  dash: boolean;
+  grab: boolean;
+}
+
+export const emptyInput = (): InputState => ({
+  left: false, right: false, up: false, down: false, jump: false, dash: false, grab: false,
+});
+
+// ── 手ざわりの数値（px / 秒） ──
+export const P = {
+  w: 10,
+  h: 22,
+  run: 140,
+  groundAccel: 1300,
+  airAccel: 900,
+  overspeedDecel: 260,
+  gravity: 950,
+  apexGravityMul: 0.5,
+  maxFall: 320,
+  fastFall: 400,
+  jump: 330,
+  jumpCut: 120,
+  wallSlideMax: 70,
+  wallJumpX: 170,
+  wallJumpY: 310,
+  wallJumpLock: 0.15,
+  wallJumpReach: 3,
+  coyote: 0.09,
+  jumpBuffer: 0.12,
+  dashSpeed: 300,
+  dashTime: 0.15,
+  dashEndSpeed: 170,
+  climbUp: 55,
+  climbDown: 90,
+  stamina: 110,
+  staminaHang: 10,
+  staminaClimb: 45,
+  staminaClimbJump: 27,
+  grabCooldown: 0.18,
+  carryJumpMul: 0.92,
+};
+
+export interface Body {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  vx: number;
+  vy: number;
+  remX: number;
+  remY: number;
+}
+
+export interface Player extends Body {
+  facing: 1 | -1;
+  onGround: boolean;
+  coyote: number;
+  jumpBuffer: number;
+  /** ジャンプボタンを離したら上昇を弱める（ジャンプ由来の上昇中だけ） */
+  varJump: boolean;
+  canDash: boolean;
+  dashTimer: number;
+  dashDirX: number;
+  dashDirY: number;
+  wallLock: number;
+  climbing: boolean;
+  grabCooldown: number;
+  stamina: number;
+  wallSliding: boolean;
+  carrying: Item | null;
+  /** アニメーション用 */
+  runTime: number;
+}
+
+export interface Item extends Body {
+  spawnX: number;
+  spawnY: number;
+  thrown: boolean;
+  carried: boolean;
+}
+
+export interface Enemy {
+  kind: 'suima' | 'sake';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  baseX: number;
+  baseY: number;
+  minX: number;
+  maxX: number;
+  dir: 1 | -1;
+  alive: boolean;
+  t: number;
+}
+
+export interface Coin {
+  required: boolean;
+  x: number;
+  y: number;
+  taken: boolean;
+  /** チェックポイントを通って確定したか */
+  committed: boolean;
+}
+
+export interface Checkpoint {
+  x: number;
+  y: number;
+  active: boolean;
+}
+
+export interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  color: string;
+  size: number;
+  gravity: number;
+  text?: string;
+}
+
+export type Grade = 'S' | 'A' | 'B' | 'C' | 'F';
+
+export interface Result {
+  time: number;
+  required: number;
+  requiredTotal: number;
+  elective: number;
+  electiveTotal: number;
+  deaths: number;
+  grade: Grade;
+}
+
+export type Phase = 'intro' | 'play' | 'dead' | 'clear';
+
+const INTRO_TIME = 1.8;
+const DEATH_TIME = 0.9;
+
+export class Game {
+  phase: Phase = 'intro';
+  phaseTime = 0;
+  time = 0;
+  deaths = 0;
+  player!: Player;
+  items: Item[] = [];
+  enemies: Enemy[] = [];
+  coins: Coin[] = [];
+  checkpoints: Checkpoint[] = [];
+  goal = { x: 0, y: 0, w: 28, h: 40 };
+  particles: Particle[] = [];
+  respawn = { x: 0, y: 0 };
+  result: Result | null = null;
+  /** 画面を揺らす残り時間 */
+  shake = 0;
+  private prev: InputState = emptyInput();
+
+  constructor(readonly level: Level) {
+    this.reset();
+  }
+
+  /** ステージを最初からやり直す */
+  reset(): void {
+    const L = this.level;
+    this.items = [];
+    this.enemies = [];
+    this.coins = [];
+    this.checkpoints = [];
+    this.particles = [];
+    this.time = 0;
+    this.deaths = 0;
+    this.result = null;
+    for (const e of L.entities) {
+      const px = e.x * TILE;
+      const py = e.y * TILE;
+      switch (e.kind) {
+        case 'start':
+          this.respawn = { x: px + (TILE - P.w) / 2, y: py + TILE - P.h };
+          break;
+        case 'checkpoint':
+          this.checkpoints.push({ x: px + TILE / 2, y: py + TILE, active: false });
+          break;
+        case 'required':
+        case 'elective':
+          this.coins.push({ required: e.kind === 'required', x: px + TILE / 2, y: py + TILE / 2, taken: false, committed: false });
+          break;
+        case 'kakomon': {
+          const x = px + TILE / 2 - 11;
+          const y = py + TILE - 14;
+          this.items.push({ x, y, w: 22, h: 14, vx: 0, vy: 0, remX: 0, remY: 0, spawnX: x, spawnY: y, thrown: false, carried: false });
+          break;
+        }
+        case 'suima':
+          this.enemies.push(makeEnemy('suima', px + TILE / 2, py + TILE, e.minX * TILE, (e.maxX + 1) * TILE));
+          break;
+        case 'sake':
+          this.enemies.push(makeEnemy('sake', px + TILE / 2, py + TILE, 0, 0));
+          break;
+        case 'goal':
+          this.goal = { x: px + TILE / 2 - 14, y: py + TILE - 40, w: 28, h: 40 };
+          break;
+      }
+    }
+    this.spawnPlayer();
+    this.phase = 'intro';
+    this.phaseTime = 0;
+  }
+
+  private spawnPlayer(): void {
+    this.player = {
+      x: Math.round(this.respawn.x), y: Math.round(this.respawn.y), w: P.w, h: P.h,
+      vx: 0, vy: 0, remX: 0, remY: 0,
+      facing: 1, onGround: false, coyote: 0, jumpBuffer: 0, varJump: false,
+      canDash: true, dashTimer: 0, dashDirX: 0, dashDirY: 0, wallLock: 0,
+      climbing: false, grabCooldown: 0, stamina: P.stamina, wallSliding: false,
+      carrying: null, runTime: 0,
+    };
+  }
+
+  get requiredTotal(): number {
+    return this.coins.filter((c) => c.required).length;
+  }
+  get requiredTaken(): number {
+    return this.coins.filter((c) => c.required && c.taken).length;
+  }
+  get electiveTaken(): number {
+    return this.coins.filter((c) => !c.required && c.taken).length;
+  }
+
+  update(dt: number, input: InputState): void {
+    const pressed = (k: keyof InputState) => input[k] && !this.prev[k];
+    const anyPressed = pressed('jump') || pressed('dash') || pressed('grab');
+    this.phaseTime += dt;
+    this.shake = Math.max(0, this.shake - dt);
+
+    switch (this.phase) {
+      case 'intro':
+        if (this.phaseTime > INTRO_TIME || (anyPressed && this.phaseTime > 0.15)) this.setPhase('play');
+        break;
+      case 'play':
+        this.time += dt;
+        this.updatePlayer(dt, input, pressed);
+        break;
+      case 'dead':
+        if (this.phaseTime > DEATH_TIME) this.respawnAfterDeath();
+        break;
+      case 'clear':
+        if (anyPressed && this.phaseTime > 1.0) this.reset();
+        break;
+    }
+
+    this.updateItems(dt);
+    this.updateEnemies(dt);
+    this.updateParticles(dt);
+    this.prev = { ...input };
+  }
+
+  private setPhase(p: Phase): void {
+    this.phase = p;
+    this.phaseTime = 0;
+  }
+
+  // ───────────── プレイヤー ─────────────
+
+  private updatePlayer(dt: number, input: InputState, pressed: (k: keyof InputState) => boolean): void {
+    const p = this.player;
+    const mx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+    const my = (input.down ? 1 : 0) - (input.up ? 1 : 0);
+
+    p.onGround = this.isOnGround(p);
+    if (p.onGround) {
+      p.coyote = P.coyote;
+      p.stamina = P.stamina;
+      if (p.dashTimer <= 0) p.canDash = true;
+    } else {
+      p.coyote = Math.max(0, p.coyote - dt);
+    }
+    p.jumpBuffer = pressed('jump') ? P.jumpBuffer : Math.max(0, p.jumpBuffer - dt);
+    p.wallLock = Math.max(0, p.wallLock - dt);
+    p.grabCooldown = Math.max(0, p.grabCooldown - dt);
+
+    const wallL = this.solidRect(p.x - 1, p.y + 2, 1, p.h - 4);
+    const wallR = this.solidRect(p.x + p.w, p.y + 2, 1, p.h - 4);
+    const touchDir: 0 | 1 | -1 = wallR && (p.facing === 1 || !wallL) ? 1 : wallL ? -1 : 0;
+
+    // ── 過去問をつかむ / 投げる ──
+    if (pressed('grab')) {
+      if (p.carrying) {
+        this.throwItem(p, mx, my);
+      } else {
+        const it = this.items.find((i) => !i.carried && overlap(expand(p, 6), i));
+        if (it) {
+          it.carried = true;
+          it.thrown = false;
+          it.vx = it.vy = 0;
+          p.carrying = it;
+          this.popText(p.x + p.w / 2, p.y - 6, 'つかんだ！', '#fff6c8');
+        }
+      }
+    }
+
+    // ── 壁につかまる ──
+    const wantClimb = input.grab && !p.carrying && touchDir !== 0 && p.stamina > 0 && p.dashTimer <= 0 && p.grabCooldown <= 0;
+    if (wantClimb && !p.climbing && p.vy < -60 && !p.onGround) {
+      // 上昇中は勢いを殺さず、少し遅れて張り付く
+    } else if (wantClimb) {
+      p.climbing = true;
+      p.facing = touchDir as 1 | -1;
+    } else {
+      p.climbing = false;
+    }
+
+    // ── ダッシュ ──
+    if (pressed('dash') && p.canDash && p.dashTimer <= 0) {
+      let dx = mx;
+      let dy = my;
+      if (dx === 0 && dy === 0) dx = p.facing;
+      const len = Math.hypot(dx, dy);
+      p.dashDirX = dx / len;
+      p.dashDirY = dy / len;
+      p.dashTimer = P.dashTime;
+      p.canDash = false;
+      p.climbing = false;
+      p.vx = p.dashDirX * P.dashSpeed;
+      p.vy = p.dashDirY * P.dashSpeed;
+      if (dx !== 0) p.facing = dx > 0 ? 1 : -1;
+      this.shake = 0.08;
+      this.burst(p.x + p.w / 2, p.y + p.h / 2, 8, '#bfe6ff');
+    }
+
+    if (p.dashTimer > 0) {
+      p.dashTimer -= dt;
+      p.vx = p.dashDirX * P.dashSpeed;
+      p.vy = p.dashDirY * P.dashSpeed;
+      if (Math.random() < 0.7) this.particles.push({ x: p.x + p.w / 2, y: p.y + p.h / 2, vx: 0, vy: 0, life: 0.25, maxLife: 0.25, color: '#9fd3ff', size: 3, gravity: 0 });
+      if (p.dashTimer <= 0) {
+        p.vx = p.dashDirX * P.dashEndSpeed;
+        p.vy = p.dashDirY * P.dashEndSpeed * (p.dashDirY < 0 ? 0.75 : 1);
+      }
+      // ダッシュ中もジャンプは受け付ける（ジャンプで勢いを残す）
+      if (p.jumpBuffer > 0 && (p.onGround || p.coyote > 0)) {
+        p.dashTimer = 0;
+        this.doJump(p);
+      }
+    } else if (p.climbing) {
+      this.updateClimb(p, dt, my, mx, touchDir);
+    } else {
+      // ── 横移動 ──
+      const target = mx * P.run;
+      let accel = p.onGround ? P.groundAccel : P.airAccel;
+      if (p.wallLock > 0) accel *= 0.25;
+      if (!p.onGround && Math.abs(p.vx) > P.run && Math.sign(p.vx) === mx) {
+        p.vx = approach(p.vx, target, P.overspeedDecel * dt);
+      } else {
+        p.vx = approach(p.vx, target, accel * dt);
+      }
+      if (mx !== 0) p.facing = mx > 0 ? 1 : -1;
+
+      // ── 重力 ──
+      let g = P.gravity;
+      if (input.jump && Math.abs(p.vy) < 40) g *= P.apexGravityMul;
+      let maxFall = input.down ? P.fastFall : P.maxFall;
+      p.wallSliding = false;
+      if (!p.onGround && p.vy > 0 && touchDir !== 0 && mx === touchDir) {
+        maxFall = P.wallSlideMax;
+        p.wallSliding = true;
+      }
+      p.vy = Math.min(maxFall, p.vy + g * dt);
+      if (p.vy > maxFall) p.vy = approach(p.vy, maxFall, 900 * dt);
+
+      // 小ジャンプ（ボタンを早く離すと低く）
+      if (p.vy >= 0) p.varJump = false;
+      if (p.varJump && !input.jump && p.vy < -P.jumpCut) {
+        p.vy = -P.jumpCut;
+        p.varJump = false;
+      }
+
+      // ── ジャンプ ──
+      if (p.jumpBuffer > 0) {
+        if (p.onGround || p.coyote > 0) {
+          this.doJump(p);
+        } else {
+          const nearL = this.solidRect(p.x - P.wallJumpReach, p.y + 2, P.wallJumpReach, p.h - 4);
+          const nearR = this.solidRect(p.x + p.w, p.y + 2, P.wallJumpReach, p.h - 4);
+          if (nearL || nearR) {
+            const away = nearR && (!nearL || mx !== 1) ? -1 : 1;
+            this.wallJump(p, away);
+          }
+        }
+      }
+    }
+
+    // ── 移動と衝突 ──
+    this.moveX(p, p.vx * dt, () => {
+      if (p.dashTimer <= 0) p.vx = 0;
+    });
+    this.moveY(p, p.vy * dt, input.down && !p.climbing, () => {
+      if (p.vy < 0 && p.dashTimer <= 0) {
+        // 天井の角に頭が当たったら少しずらして通す
+        if (!this.nudgeCorner(p)) p.vy = 0;
+      } else {
+        p.vy = 0;
+      }
+    });
+
+    if (Math.abs(p.vx) > 5 && p.onGround) p.runTime += dt;
+    else p.runTime = 0;
+
+    if (p.carrying) {
+      p.carrying.x = Math.round(p.x + p.w / 2 - p.carrying.w / 2);
+      p.carrying.y = p.y - p.carrying.h + 1;
+    }
+
+    this.checkContacts(p);
+  }
+
+  private updateClimb(p: Player, dt: number, my: number, mx: number, touchDir: number): void {
+    p.vx = 0;
+    p.wallSliding = false;
+    // ジャンプ：壁と反対に倒していれば壁ジャンプ、そうでなければ真上に登りジャンプ
+    if (p.jumpBuffer > 0) {
+      if (mx === -touchDir) {
+        this.wallJump(p, -touchDir as 1 | -1);
+      } else {
+        p.jumpBuffer = 0;
+        p.vy = -P.jump;
+        p.varJump = true;
+        p.stamina -= P.staminaClimbJump;
+        p.climbing = false;
+        p.grabCooldown = P.grabCooldown;
+        this.burst(p.x + p.w / 2 + touchDir * 5, p.y + p.h, 4, '#e8dcc0');
+      }
+      return;
+    }
+    if (my < 0) {
+      // 壁の上端まで来たら、よじ登って乗り越える
+      const topSolid = this.solidRect(touchDir > 0 ? p.x + p.w : p.x - 1, p.y, 1, 6);
+      if (!topSolid) {
+        p.vy = -240;
+        p.vx = touchDir * 60;
+        p.climbing = false;
+        p.grabCooldown = 0.25;
+        return;
+      }
+      p.vy = -P.climbUp;
+      p.stamina -= P.staminaClimb * dt;
+    } else if (my > 0) {
+      p.vy = P.climbDown;
+      p.stamina -= P.staminaHang * dt;
+    } else {
+      p.vy = 0;
+      p.stamina -= P.staminaHang * dt;
+    }
+    if (p.stamina <= 0) {
+      p.stamina = 0;
+      p.climbing = false;
+    }
+  }
+
+  private doJump(p: Player): void {
+    p.jumpBuffer = 0;
+    p.coyote = 0;
+    p.vy = -P.jump * (p.carrying ? P.carryJumpMul : 1);
+    p.varJump = true;
+    p.onGround = false;
+    p.grabCooldown = P.grabCooldown;
+    this.burst(p.x + p.w / 2, p.y + p.h, 5, '#e8dcc0');
+  }
+
+  private wallJump(p: Player, away: 1 | -1): void {
+    p.jumpBuffer = 0;
+    p.vx = away * P.wallJumpX;
+    p.vy = -P.wallJumpY;
+    p.varJump = true;
+    p.facing = away;
+    p.wallLock = P.wallJumpLock;
+    p.climbing = false;
+    p.grabCooldown = P.grabCooldown;
+    this.burst(away > 0 ? p.x : p.x + p.w, p.y + p.h / 2, 5, '#e8dcc0');
+  }
+
+  private throwItem(p: Player, mx: number, my: number): void {
+    const it = p.carrying!;
+    p.carrying = null;
+    it.carried = false;
+    if (my > 0 && p.onGround) {
+      // 下を押しながら：足元にそっと置く
+      it.x = Math.round(p.x + p.w / 2 - it.w / 2 + p.facing * 10);
+      it.y = p.y + p.h - it.h;
+      if (this.solidRect(it.x, it.y, it.w, it.h)) it.x = Math.round(p.x + p.w / 2 - it.w / 2);
+      it.vx = 0;
+      it.vy = 0;
+      it.thrown = false;
+      return;
+    }
+    const dir = mx !== 0 ? mx : p.facing;
+    it.vx = dir * 240 + p.vx * 0.3;
+    it.vy = my < 0 ? -330 : -110;
+    it.thrown = true;
+    it.remX = it.remY = 0;
+  }
+
+  private checkContacts(p: Player): void {
+    // 赤点トゲ
+    const tx0 = Math.floor(p.x / TILE);
+    const tx1 = Math.floor((p.x + p.w - 1) / TILE);
+    const ty0 = Math.floor(p.y / TILE);
+    const ty1 = Math.floor((p.y + p.h - 1) / TILE);
+    for (let ty = ty0; ty <= ty1; ty++)
+      for (let tx = tx0; tx <= tx1; tx++)
+        if (tileAt(this.level, tx, ty) === Tile.Spike && overlap(p, { x: tx * TILE + 2, y: ty * TILE + 8, w: TILE - 4, h: TILE - 8 })) {
+          this.die();
+          return;
+        }
+    // 穴に落ちた
+    if (p.y > this.level.height * TILE + 16) {
+      this.die();
+      return;
+    }
+    // 敵
+    const hurt = shrink(p, 2);
+    for (const e of this.enemies) {
+      if (e.alive && overlap(hurt, enemyBox(e))) {
+        this.die();
+        return;
+      }
+    }
+    // 単位
+    for (const c of this.coins) {
+      if (c.taken) continue;
+      const r = c.required ? 9 : 6;
+      if (overlap(p, { x: c.x - r, y: c.y - r, w: r * 2, h: r * 2 })) {
+        c.taken = true;
+        if (c.required) {
+          this.popText(c.x, c.y - 10, '必修単位ゲット！', '#ffe066');
+          this.burst(c.x, c.y, 14, '#ffe066');
+          this.shake = 0.1;
+        } else {
+          this.popText(c.x, c.y - 6, '+1', '#fff3b0');
+          this.burst(c.x, c.y, 4, '#fff3b0');
+        }
+      }
+    }
+    // チェックポイント
+    for (const cp of this.checkpoints) {
+      if (!cp.active && overlap(p, { x: cp.x - 8, y: cp.y - 32, w: 16, h: 32 })) {
+        for (const other of this.checkpoints) other.active = false;
+        cp.active = true;
+        this.respawn = { x: cp.x - P.w / 2, y: cp.y - P.h };
+        for (const c of this.coins) if (c.taken) c.committed = true;
+        this.popText(cp.x, cp.y - 40, 'セーブ！', '#b8f5c8');
+      }
+    }
+    // ゴール
+    if (overlap(p, this.goal)) this.finish();
+  }
+
+  private die(): void {
+    const p = this.player;
+    this.deaths++;
+    this.shake = 0.3;
+    this.burst(p.x + p.w / 2, p.y + p.h / 2, 24, '#ffffff');
+    // チェックポイント以降に取った単位がぶっとぶ
+    for (const c of this.coins) {
+      if (c.taken && !c.committed) {
+        c.taken = false;
+        this.particles.push({
+          x: p.x + p.w / 2, y: p.y + p.h / 2,
+          vx: (Math.random() - 0.5) * 260, vy: -150 - Math.random() * 160,
+          life: 1.0, maxLife: 1.0, color: c.required ? '#ffe066' : '#fff3b0', size: c.required ? 7 : 4, gravity: 500,
+        });
+      }
+    }
+    if (p.carrying) {
+      p.carrying.carried = false;
+      p.carrying = null;
+    }
+    this.setPhase('dead');
+  }
+
+  private respawnAfterDeath(): void {
+    // 過去問と敵はステージ開始時の状態に戻す
+    for (const it of this.items) {
+      it.x = it.spawnX;
+      it.y = it.spawnY;
+      it.vx = it.vy = 0;
+      it.carried = it.thrown = false;
+    }
+    for (const e of this.enemies) {
+      e.alive = true;
+      e.x = e.baseX;
+      e.y = e.baseY;
+      e.t = 0;
+    }
+    this.spawnPlayer();
+    this.setPhase('play');
+  }
+
+  private finish(): void {
+    const p = this.player;
+    p.vx = 0;
+    const L = this.level;
+    const req = this.requiredTaken;
+    const reqTotal = this.requiredTotal;
+    const ratio = this.time / L.targetTime;
+    let grade: Grade = ratio <= 1 ? 'S' : ratio <= 1.3 ? 'A' : ratio <= 1.6 ? 'B' : 'C';
+    if (req < reqTotal) grade = 'F';
+    this.result = {
+      time: this.time,
+      required: req,
+      requiredTotal: reqTotal,
+      elective: this.electiveTaken,
+      electiveTotal: this.coins.length - reqTotal,
+      deaths: this.deaths,
+      grade,
+    };
+    this.burst(this.goal.x + 14, this.goal.y + 10, 30, '#ffe066');
+    this.setPhase('clear');
+  }
+
+  // ───────────── 過去問・敵 ─────────────
+
+  private updateItems(dt: number): void {
+    for (const it of this.items) {
+      if (it.carried) continue;
+      it.vy = Math.min(P.maxFall, it.vy + P.gravity * dt);
+      const grounded = this.solidRect(it.x, it.y + it.h, it.w, 1) || this.oneWayBelow(it);
+      if (grounded && it.vy >= 0) it.vx = approach(it.vx, 0, (it.thrown ? 500 : 900) * dt);
+      this.moveX(it, it.vx * dt, () => {
+        it.vx = -it.vx * 0.3;
+      });
+      this.moveY(it, it.vy * dt, false, () => {
+        if (it.vy > 0 && Math.abs(it.vy) > 120) it.vy = -it.vy * 0.25;
+        else it.vy = 0;
+      });
+      if (it.thrown && Math.abs(it.vx) < 20 && grounded) it.thrown = false;
+      if (it.thrown) {
+        for (const e of this.enemies) {
+          if (e.alive && overlap(it, enemyBox(e))) {
+            e.alive = false;
+            it.vx = -it.vx * 0.4;
+            it.vy = -140;
+            this.shake = 0.15;
+            this.burst(e.x, e.y - e.h / 2, 18, e.kind === 'suima' ? '#b9a6ff' : '#ffd0e0');
+            this.popText(e.x, e.y - e.h - 6, e.kind === 'suima' ? '目が覚めた！' : 'しらふ！', '#ffffff');
+          }
+        }
+      }
+      if (it.y > this.level.height * TILE + 64) {
+        it.x = it.spawnX;
+        it.y = it.spawnY;
+        it.vx = it.vy = 0;
+        it.thrown = false;
+      }
+    }
+  }
+
+  private updateEnemies(dt: number): void {
+    for (const e of this.enemies) {
+      e.t += dt;
+      if (!e.alive) continue;
+      if (e.kind === 'suima') {
+        e.x += e.dir * 22 * dt;
+        if (e.x + e.w / 2 > e.maxX) {
+          e.x = e.maxX - e.w / 2;
+          e.dir = -1;
+        } else if (e.x - e.w / 2 < e.minX) {
+          e.x = e.minX + e.w / 2;
+          e.dir = 1;
+        }
+      } else {
+        e.x = e.baseX + Math.sin(e.t * 0.9) * 14;
+        e.y = e.baseY + Math.sin(e.t * 2.2) * 22;
+      }
+    }
+  }
+
+  private updateParticles(dt: number): void {
+    for (const q of this.particles) {
+      q.life -= dt;
+      q.vy += q.gravity * dt;
+      q.x += q.vx * dt;
+      q.y += q.vy * dt;
+    }
+    this.particles = this.particles.filter((q) => q.life > 0);
+  }
+
+  private burst(x: number, y: number, n: number, color: string): void {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const s = 40 + Math.random() * 110;
+      this.particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 30, life: 0.45, maxLife: 0.45, color, size: 2 + Math.random() * 2, gravity: 200 });
+    }
+  }
+
+  private popText(x: number, y: number, text: string, color: string): void {
+    this.particles.push({ x, y, vx: 0, vy: -28, life: 1.0, maxLife: 1.0, color, size: 0, gravity: 0, text });
+  }
+
+  // ───────────── 当たり判定 ─────────────
+
+  solidRect(x: number, y: number, w: number, h: number): boolean {
+    const tx0 = Math.floor(x / TILE);
+    const tx1 = Math.floor((x + w - 1) / TILE);
+    const ty0 = Math.floor(y / TILE);
+    const ty1 = Math.floor((y + h - 1) / TILE);
+    for (let ty = ty0; ty <= ty1; ty++)
+      for (let tx = tx0; tx <= tx1; tx++) if (tileAt(this.level, tx, ty) === Tile.Solid) return true;
+    return false;
+  }
+
+  /** 足元（体の下 1px）が、すり抜け足場や置いた過去問の上面か */
+  private oneWayBelow(b: Body, dropThrough = false): boolean {
+    const bottom = b.y + b.h;
+    if (!dropThrough && bottom % TILE === 0) {
+      const ty = bottom / TILE;
+      const tx0 = Math.floor(b.x / TILE);
+      const tx1 = Math.floor((b.x + b.w - 1) / TILE);
+      for (let tx = tx0; tx <= tx1; tx++) if (tileAt(this.level, tx, ty) === Tile.OneWay) return true;
+    }
+    if (b === this.player) {
+      for (const it of this.items) {
+        if (it.carried || it.thrown) continue;
+        if (bottom === it.y && b.x < it.x + it.w && b.x + b.w > it.x) return true;
+      }
+    }
+    return false;
+  }
+
+  isOnGround(b: Body): boolean {
+    return this.solidRect(b.x, b.y + b.h, b.w, 1) || this.oneWayBelow(b);
+  }
+
+  private moveX(b: Body, amount: number, onHit: () => void): void {
+    b.remX += amount;
+    let move = Math.round(b.remX);
+    if (move === 0) return;
+    b.remX -= move;
+    const sign = Math.sign(move);
+    while (move !== 0) {
+      if (this.solidRect(b.x + sign, b.y, b.w, b.h)) {
+        b.remX = 0;
+        onHit();
+        return;
+      }
+      b.x += sign;
+      move -= sign;
+    }
+  }
+
+  private moveY(b: Body, amount: number, dropThrough: boolean, onHit: () => void): void {
+    b.remY += amount;
+    let move = Math.round(b.remY);
+    if (move === 0) return;
+    b.remY -= move;
+    const sign = Math.sign(move);
+    while (move !== 0) {
+      const blocked = this.solidRect(b.x, b.y + sign, b.w, b.h) || (sign > 0 && this.oneWayBelow(b, dropThrough));
+      if (blocked) {
+        b.remY = 0;
+        onHit();
+        return;
+      }
+      b.y += sign;
+      move -= sign;
+    }
+  }
+
+  /** ジャンプで天井の角にかすったとき、左右に数 px ずらして抜けさせる */
+  private nudgeCorner(p: Player): boolean {
+    for (let d = 1; d <= 4; d++) {
+      for (const s of [1, -1]) {
+        if (!this.solidRect(p.x + s * d, p.y - 1, p.w, p.h)) {
+          p.x += s * d;
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+}
+
+function makeEnemy(kind: 'suima' | 'sake', cx: number, bottom: number, minX: number, maxX: number): Enemy {
+  const w = kind === 'suima' ? 24 : 16;
+  const h = kind === 'suima' ? 28 : 24;
+  return { kind, x: cx, y: bottom, w, h, baseX: cx, baseY: bottom, minX, maxX, dir: -1, alive: true, t: 0 };
+}
+
+/** 敵の当たり判定（x は中心、y は足元） */
+export function enemyBox(e: Enemy): Rect {
+  return { x: e.x - e.w / 2, y: e.y - e.h, w: e.w, h: e.h };
+}
+
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export function overlap(a: Rect, b: Rect): boolean {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function expand(r: Rect, n: number): Rect {
+  return { x: r.x - n, y: r.y - n, w: r.w + n * 2, h: r.h + n * 2 };
+}
+
+function shrink(r: Rect, n: number): Rect {
+  return expand(r, -n);
+}
+
+function approach(v: number, target: number, step: number): number {
+  return v < target ? Math.min(v + step, target) : Math.max(v - step, target);
+}

@@ -1,0 +1,755 @@
+// 描画まわり。ゲームの状態（Game）を読むだけで、書き換えない。
+import { type Enemy, type Game, type Item, type Player, P } from './game';
+import { type ButtonId, BUTTON_LABEL, type Input } from './input';
+import { TILE, Tile, tileAt } from './level';
+import { type PlayerPose, type PlayerSprites, bakePlayerSprites } from './sprites';
+
+/** 画面の縦に映る範囲（ワールド px） */
+export const VIEW_H = 216;
+
+const FONT = '"Hiragino Kaku Gothic ProN","Hiragino Sans","Noto Sans JP","Yu Gothic",sans-serif';
+
+export class Renderer {
+  private sprites: PlayerSprites;
+  private tileCache = new Map<string, HTMLCanvasElement>();
+  private cam = { x: 0, y: 0, ready: false };
+  private t = 0;
+  /** CSS px あたりのデバイス px */
+  dpr = 1;
+  /** ワールド px あたりのデバイス px */
+  scale = 1;
+  viewW = 480;
+  /** HUD のボタン（CSS px） */
+  hudButtons: { id: 'retry' | 'full'; x: number; y: number; r: number }[] = [];
+  canFullscreen = false;
+  /** ノッチなどのセーフエリア（CSS px） */
+  safe = { left: 0, right: 0, bottom: 0 };
+
+  constructor(private ctx: CanvasRenderingContext2D) {
+    this.sprites = bakePlayerSprites();
+  }
+
+  resize(cssW: number, cssH: number, dpr: number): void {
+    this.dpr = dpr;
+    this.scale = (cssH * dpr) / VIEW_H;
+    this.viewW = (cssW * dpr) / this.scale;
+  }
+
+  draw(game: Game, input: Input, dt: number): void {
+    this.t += dt;
+    const ctx = this.ctx;
+    const cw = ctx.canvas.width;
+    const ch = ctx.canvas.height;
+    ctx.imageSmoothingEnabled = false;
+    this.updateCamera(game, dt);
+
+    this.drawBackground(cw, ch);
+
+    // ── ワールド ──
+    ctx.save();
+    const s = this.scale;
+    let sx = 0;
+    let sy = 0;
+    if (game.shake > 0) {
+      sx = (Math.random() - 0.5) * 4 * game.shake * 10;
+      sy = (Math.random() - 0.5) * 4 * game.shake * 10;
+    }
+    ctx.setTransform(s, 0, 0, s, Math.round((-this.cam.x + sx) * s), Math.round((-this.cam.y + sy) * s));
+    this.drawTiles(game);
+    this.drawCheckpoints(game);
+    this.drawGoal(game);
+    this.drawCoins(game);
+    for (const e of game.enemies) this.drawEnemy(e);
+    if (game.phase !== 'dead') this.drawPlayer(game.player);
+    for (const it of game.items) this.drawKakomon(it);
+    this.drawParticles(game);
+    ctx.restore();
+
+    // ── 画面に固定するもの（CSS px で描く） ──
+    ctx.save();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    const w = cw / this.dpr;
+    const h = ch / this.dpr;
+    this.drawHud(game, w);
+    if (input.touchMode) this.drawPad(input);
+    else this.drawKeyHelp(w, h);
+    this.drawOverlay(game, w, h);
+    ctx.restore();
+  }
+
+  private updateCamera(game: Game, dt: number): void {
+    const p = game.player;
+    const L = game.level;
+    const vw = this.viewW;
+    const maxX = Math.max(0, L.width * TILE - vw);
+    const maxY = Math.max(0, L.height * TILE - VIEW_H);
+    const tx = clamp(p.x + p.w / 2 - vw / 2 + p.facing * 24, 0, maxX);
+    const ty = clamp(p.y + p.h / 2 - VIEW_H * 0.55, 0, maxY);
+    if (!this.cam.ready || game.phase === 'intro') {
+      this.cam = { x: tx, y: ty, ready: true };
+      return;
+    }
+    const k = 1 - Math.exp(-dt * 7);
+    this.cam.x += (tx - this.cam.x) * k;
+    this.cam.y += (ty - this.cam.y) * (1 - Math.exp(-dt * 5));
+  }
+
+  // ───────────── 背景 ─────────────
+
+  private drawBackground(cw: number, ch: number): void {
+    const ctx = this.ctx;
+    const g = ctx.createLinearGradient(0, 0, 0, ch);
+    g.addColorStop(0, '#7ec3f0');
+    g.addColorStop(0.65, '#cdeaf7');
+    g.addColorStop(1, '#f4e7c8');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, cw, ch);
+
+    const s = this.scale;
+    // 雲
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    for (let i = 0; i < 6; i++) {
+      const base = i * 170 + 40;
+      const x = mod(base - this.cam.x * 0.1 + this.t * 4, this.viewW + 200) - 100;
+      const y = 30 + ((i * 37) % 60);
+      this.pixelCloud(x * s, y * s, s);
+    }
+    // 遠くのキャンパス（時計台つきの校舎）
+    const horizon = (VIEW_H - 60 - this.cam.y * 0.15) * s;
+    ctx.fillStyle = '#a9c3d6';
+    const off = -this.cam.x * 0.25;
+    for (let i = -1; i < 8; i++) {
+      const bx = (mod(off, 300) + i * 300) * s;
+      this.campusBuilding(bx, horizon, s, '#a9c3d6', i);
+    }
+    const horizon2 = (VIEW_H - 30 - this.cam.y * 0.3) * s;
+    const off2 = -this.cam.x * 0.45;
+    for (let i = -1; i < 10; i++) {
+      const tx = (mod(off2, 120) + i * 120) * s;
+      ctx.fillStyle = '#86b38f';
+      ctx.beginPath();
+      ctx.arc(tx + 30 * s, horizon2, 26 * s, Math.PI, 0);
+      ctx.arc(tx + 70 * s, horizon2, 20 * s, Math.PI, 0);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#86b38f';
+    ctx.fillRect(0, horizon2 - 1, this.viewW * s, ch);
+  }
+
+  private pixelCloud(x: number, y: number, s: number): void {
+    const ctx = this.ctx;
+    const u = 4 * s;
+    ctx.fillRect(x + u, y, u * 5, u);
+    ctx.fillRect(x, y + u, u * 9, u);
+    ctx.fillRect(x + u * 2, y - u, u * 2, u);
+  }
+
+  private campusBuilding(x: number, base: number, s: number, color: string, i: number): void {
+    const ctx = this.ctx;
+    ctx.fillStyle = color;
+    const wide = 150 * s;
+    const hgt = (50 + (i & 1) * 14) * s;
+    ctx.fillRect(x, base - hgt, wide, hgt + 400 * s);
+    if (i % 2 === 0) {
+      // 時計台
+      const tw = 26 * s;
+      const tx = x + wide / 2 - tw / 2;
+      ctx.fillRect(tx, base - hgt - 46 * s, tw, 46 * s);
+      ctx.beginPath();
+      ctx.moveTo(tx - 3 * s, base - hgt - 46 * s);
+      ctx.lineTo(tx + tw / 2, base - hgt - 66 * s);
+      ctx.lineTo(tx + tw + 3 * s, base - hgt - 46 * s);
+      ctx.fill();
+      ctx.fillStyle = '#dfe9f0';
+      ctx.beginPath();
+      ctx.arc(tx + tw / 2, base - hgt - 30 * s, 7 * s, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#c3d6e4';
+    for (let r = 0; r < 3; r++)
+      for (let c = 0; c < 9; c++) ctx.fillRect(x + (8 + c * 16) * s, base - hgt + (8 + r * 14) * s, 7 * s, 8 * s);
+  }
+
+  // ───────────── 地形 ─────────────
+
+  private drawTiles(game: Game): void {
+    const ctx = this.ctx;
+    const L = game.level;
+    const x0 = Math.max(0, Math.floor(this.cam.x / TILE) - 1);
+    const x1 = Math.min(L.width - 1, Math.ceil((this.cam.x + this.viewW) / TILE) + 1);
+    const y0 = Math.max(0, Math.floor(this.cam.y / TILE) - 1);
+    const y1 = Math.min(L.height - 1, Math.ceil((this.cam.y + VIEW_H) / TILE) + 1);
+    for (let ty = y0; ty <= y1; ty++)
+      for (let tx = x0; tx <= x1; tx++) {
+        const t = tileAt(L, tx, ty);
+        if (t === Tile.Empty) continue;
+        let key: string;
+        if (t === Tile.Solid) {
+          const top = ty > 0 && tileAt(L, tx, ty - 1) !== Tile.Solid;
+          const under = ty < L.height - 1 && tileAt(L, tx, ty + 1) !== Tile.Solid && ty + 1 < L.height;
+          const deep = !top && ty > 1 && tileAt(L, tx, ty - 2) === Tile.Solid;
+          key = top ? 'grass' : under ? 'ceil' : (deep ? 'deep' : 'brick') + ((tx + ty) & 1);
+        } else if (t === Tile.OneWay) {
+          const l = tileAt(L, tx - 1, ty) === Tile.OneWay;
+          const r = tileAt(L, tx + 1, ty) === Tile.OneWay;
+          key = 'desk' + (l ? '' : 'L') + (r ? '' : 'R');
+        } else {
+          key = 'spike';
+        }
+        ctx.drawImage(this.tile(key), tx * TILE, ty * TILE);
+      }
+  }
+
+  private tile(key: string): HTMLCanvasElement {
+    let c = this.tileCache.get(key);
+    if (c) return c;
+    c = document.createElement('canvas');
+    c.width = TILE;
+    c.height = TILE;
+    const g = c.getContext('2d')!;
+    const px = (x: number, y: number, w: number, h: number, col: string) => {
+      g.fillStyle = col;
+      g.fillRect(x, y, w, h);
+    };
+    if (key.startsWith('deep')) {
+      // 地中：落ち着いた色で模様を控えめに
+      px(0, 0, 16, 16, '#7c4a36');
+      const o = key === 'deep1' ? 8 : 0;
+      px(0, 7, 16, 1, '#6c3f2e');
+      px(0, 15, 16, 1, '#6c3f2e');
+      px((3 + o) % 16, 0, 1, 7, '#6c3f2e');
+      px((11 + o) % 16, 8, 1, 7, '#6c3f2e');
+    } else if (key.startsWith('brick') || key === 'grass' || key === 'ceil') {
+      // キャンパスのレンガ
+      px(0, 0, 16, 16, '#c9a383');
+      const shift = key === 'brick1' ? 4 : 0;
+      for (let r = 0; r < 4; r++) {
+        const o = (r % 2 === 0 ? 0 : 4) + shift;
+        for (let k = -1; k < 3; k++) {
+          const bx = o + k * 8;
+          px(bx + 1, r * 4 + 1, 7, 3, (r + k) % 3 === 0 ? '#9c5a3c' : '#a96446');
+          px(bx + 1, r * 4 + 1, 7, 1, '#b8744f');
+        }
+      }
+      if (key === 'grass') {
+        px(0, 0, 16, 5, '#5db04f');
+        px(0, 0, 16, 2, '#7fd06a');
+        for (let i = 0; i < 16; i += 3) px(i, 5, 2, 1 + (i % 2), '#4a9440');
+      }
+      if (key === 'ceil') px(0, 14, 16, 2, '#7a4630');
+    } else if (key.startsWith('desk')) {
+      // 机（すり抜け足場）
+      px(0, 0, 16, 5, '#b98149');
+      px(0, 0, 16, 1, '#e0ad6e');
+      px(0, 4, 16, 1, '#7d5128');
+      if (key.includes('L')) px(1, 5, 2, 11, '#6d6f7a');
+      if (key.includes('R')) px(13, 5, 2, 11, '#6d6f7a');
+    } else if (key === 'spike') {
+      // 赤点（赤ペンのトゲ）
+      for (let i = 0; i < 2; i++) {
+        const bx = i * 8;
+        for (let y = 0; y < 8; y++) {
+          const half = Math.floor((y + 1) / 2);
+          px(bx + 4 - half, 8 + y, half * 2, 1, y < 2 ? '#ff8a8a' : '#e23b3b');
+        }
+        px(bx + 3, 8, 1, 3, '#ffffff');
+      }
+    }
+    this.tileCache.set(key, c);
+    return c;
+  }
+
+  // ───────────── 物 ─────────────
+
+  private drawCheckpoints(game: Game): void {
+    const ctx = this.ctx;
+    for (const cp of game.checkpoints) {
+      ctx.fillStyle = '#5b5d66';
+      ctx.fillRect(cp.x - 1, cp.y - 30, 2, 30);
+      ctx.fillStyle = '#3d3f47';
+      ctx.fillRect(cp.x - 4, cp.y - 2, 8, 2);
+      const wave = cp.active ? Math.sin(this.t * 6) * 1.5 : 0;
+      ctx.fillStyle = cp.active ? '#45c06a' : '#b9bcc6';
+      ctx.beginPath();
+      ctx.moveTo(cp.x + 1, cp.y - 30);
+      ctx.lineTo(cp.x + 15, cp.y - 25 + wave);
+      ctx.lineTo(cp.x + 1, cp.y - 20);
+      ctx.fill();
+    }
+  }
+
+  private drawGoal(game: Game): void {
+    const ctx = this.ctx;
+    const g = game.goal;
+    // 試験会場の入口
+    ctx.fillStyle = '#e9e1d2';
+    ctx.fillRect(g.x - 10, g.y - 6, g.w + 20, g.h + 6);
+    ctx.fillStyle = '#8b7a66';
+    ctx.fillRect(g.x - 12, g.y - 8, g.w + 24, 4);
+    ctx.fillStyle = '#5b3c26';
+    ctx.fillRect(g.x + 2, g.y + 8, g.w - 4, g.h - 8);
+    ctx.fillStyle = '#7a5537';
+    ctx.fillRect(g.x + 4, g.y + 10, g.w / 2 - 5, g.h - 10);
+    ctx.fillRect(g.x + g.w / 2 + 1, g.y + 10, g.w / 2 - 5, g.h - 10);
+    ctx.fillStyle = '#ffd34d';
+    ctx.fillRect(g.x + g.w / 2 - 3, g.y + 26, 2, 3);
+    ctx.fillRect(g.x + g.w / 2 + 1, g.y + 26, 2, 3);
+    // 看板
+    const bob = Math.sin(this.t * 3) * 1;
+    ctx.fillStyle = '#2f5d8a';
+    ctx.fillRect(g.x - 8, g.y - 24 + bob, g.w + 16, 14);
+    ctx.fillStyle = '#fff';
+    ctx.font = `bold 9px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('試験会場', g.x + g.w / 2, g.y - 17 + bob);
+  }
+
+  private drawCoins(game: Game): void {
+    const ctx = this.ctx;
+    for (const c of game.coins) {
+      if (c.taken) continue;
+      const bob = Math.sin(this.t * 3 + c.x * 0.05) * 1.5;
+      if (c.required) {
+        const y = c.y + bob;
+        ctx.fillStyle = '#7a5310';
+        ctx.beginPath();
+        ctx.arc(c.x, y, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffcf33';
+        ctx.beginPath();
+        ctx.arc(c.x, y, 9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffe98a';
+        ctx.beginPath();
+        ctx.arc(c.x, y, 6.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#8a5a00';
+        ctx.font = `bold 9px ${FONT}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('必', c.x, y + 0.5);
+        // きらめき
+        if (Math.sin(this.t * 4 + c.x) > 0.7) {
+          ctx.fillStyle = '#fff';
+          ctx.fillRect(c.x + 5, y - 9, 2, 2);
+        }
+      } else {
+        const sq = Math.abs(Math.sin(this.t * 3 + c.x * 0.1));
+        const w = Math.max(1, 4 * sq);
+        ctx.fillStyle = '#9a7417';
+        ctx.fillRect(c.x - w - 1, c.y + bob - 5, w * 2 + 2, 10);
+        ctx.fillStyle = '#ffe680';
+        ctx.fillRect(c.x - w, c.y + bob - 4, w * 2, 8);
+      }
+    }
+  }
+
+  private drawKakomon(it: Item): void {
+    const ctx = this.ctx;
+    const x = Math.round(it.x);
+    const y = Math.round(it.y);
+    const tilt = it.thrown ? Math.sin(this.t * 20) * 0.3 : 0;
+    ctx.save();
+    ctx.translate(x + it.w / 2, y + it.h / 2);
+    ctx.rotate(tilt);
+    ctx.translate(-it.w / 2, -it.h / 2);
+    ctx.fillStyle = '#2a2a33';
+    ctx.fillRect(-1, -1, it.w + 2, it.h + 2);
+    ctx.fillStyle = '#fbf8ee';
+    ctx.fillRect(0, 0, it.w, it.h);
+    ctx.fillStyle = '#d8d2bd';
+    ctx.fillRect(it.w - 4, 0, 4, 4);
+    ctx.fillStyle = '#c7d4e8';
+    ctx.fillRect(2, it.h - 4, it.w - 4, 1);
+    ctx.fillRect(2, it.h - 2, it.w - 8, 1);
+    ctx.fillStyle = '#d42f2f';
+    ctx.font = `bold 7px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('過去問', it.w / 2, 5);
+    ctx.restore();
+    if (!it.carried && !it.thrown) {
+      // 「つかめる」目印
+      const a = 0.5 + 0.5 * Math.sin(this.t * 5);
+      ctx.fillStyle = `rgba(255,255,255,${0.5 * a})`;
+      ctx.fillRect(x + it.w / 2 - 1, y - 7 - a * 2, 2, 3);
+    }
+  }
+
+  private drawEnemy(e: Enemy): void {
+    if (!e.alive) return;
+    const ctx = this.ctx;
+    const x = Math.round(e.x);
+    const y = Math.round(e.y);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    if (e.kind === 'suima') {
+      // 睡魔：ふわふわの夜色のかたまり
+      const bob = Math.sin(e.t * 2) * 1.5;
+      const top = y - e.h + bob;
+      ctx.fillStyle = '#1d1838';
+      roundRect(ctx, x - 13, top - 1, 26, e.h + 1 - bob, 9);
+      ctx.fillStyle = '#4b3f8c';
+      roundRect(ctx, x - 12, top, 24, e.h - 1 - bob, 8);
+      ctx.fillStyle = '#6a5bbf';
+      roundRect(ctx, x - 10, top + 1, 14, 5, 3);
+      // すそのギザギザ
+      ctx.fillStyle = '#4b3f8c';
+      for (let i = 0; i < 4; i++) ctx.fillRect(x - 12 + i * 6, y - 2, 4, 2);
+      // 閉じた目
+      ctx.fillStyle = '#e8e0ff';
+      ctx.fillRect(x - 8 + e.dir * 1, top + 8, 5, 1);
+      ctx.fillRect(x + 3 + e.dir * 1, top + 8, 5, 1);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `bold 9px ${FONT}`;
+      ctx.fillText('睡魔', x, top + 17);
+      // Zzz
+      const z = (e.t * 0.8) % 1;
+      ctx.fillStyle = `rgba(230,225,255,${1 - z})`;
+      ctx.font = `bold ${6 + z * 4}px ${FONT}`;
+      ctx.fillText('Z', x + 12 + z * 6, top - 2 - z * 12);
+    } else {
+      // 酒：ふらふら漂う徳利
+      const sway = Math.sin(e.t * 2.6) * 0.25;
+      ctx.save();
+      ctx.translate(x, y - e.h / 2);
+      ctx.rotate(sway);
+      ctx.fillStyle = '#2a2230';
+      roundRect(ctx, -9, -8, 18, 21, 7);
+      ctx.fillRect(-4, -14, 8, 7);
+      ctx.fillStyle = '#f4efe3';
+      roundRect(ctx, -8, -7, 16, 19, 6);
+      ctx.fillRect(-3, -13, 6, 7);
+      ctx.fillStyle = '#3a63b8';
+      ctx.fillRect(-8, -3, 16, 2);
+      ctx.fillStyle = '#c23a3a';
+      ctx.font = `bold 10px ${FONT}`;
+      ctx.fillText('酒', 0, 5);
+      ctx.restore();
+      // 赤い顔のほてり
+      ctx.fillStyle = 'rgba(255,120,140,0.5)';
+      ctx.beginPath();
+      ctx.arc(x, y - e.h / 2, 13 + Math.sin(e.t * 3) * 1.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  private drawPlayer(p: Player): void {
+    const ctx = this.ctx;
+    let pose: PlayerPose;
+    if (p.climbing) pose = 'climb';
+    else if (p.carrying) pose = p.onGround && p.runTime > 0 && Math.floor(p.runTime * 10) % 2 === 0 ? 'carryRun' : 'carry';
+    else if (!p.onGround) pose = p.vy < 0 ? 'jump' : 'fall';
+    else if (p.runTime > 0) pose = Math.floor(p.runTime * 10) % 2 === 0 ? 'run1' : 'run2';
+    else pose = 'stand';
+    const set = this.sprites[pose];
+    const img = p.canDash ? set.normal : set.tired;
+    // スタミナが少ないと点滅
+    if (p.climbing && p.stamina < P.stamina * 0.3 && Math.floor(this.t * 12) % 2 === 0) ctx.globalAlpha = 0.55;
+    const dx = Math.round(p.x + p.w / 2);
+    const dy = Math.round(p.y + p.h - 24);
+    ctx.save();
+    ctx.translate(dx, dy);
+    if (p.facing < 0) ctx.scale(-1, 1);
+    ctx.drawImage(img, -9, 0);
+    ctx.restore();
+    ctx.globalAlpha = 1;
+  }
+
+  private drawParticles(game: Game): void {
+    const ctx = this.ctx;
+    for (const q of game.particles) {
+      const a = Math.max(0, Math.min(1, q.life / q.maxLife * 1.5));
+      if (q.text) {
+        ctx.globalAlpha = a;
+        ctx.font = `bold 9px ${FONT}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#1a1626';
+        ctx.strokeText(q.text, q.x, q.y);
+        ctx.fillStyle = q.color;
+        ctx.fillText(q.text, q.x, q.y);
+      } else {
+        ctx.globalAlpha = a;
+        ctx.fillStyle = q.color;
+        ctx.fillRect(Math.round(q.x - q.size / 2), Math.round(q.y - q.size / 2), q.size, q.size);
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // ───────────── HUD ─────────────
+
+  private drawHud(game: Game, w: number): void {
+    const ctx = this.ctx;
+    const safeL = this.safe.left;
+    const safeR = this.safe.right;
+    const x = 10 + safeL;
+    ctx.fillStyle = 'rgba(20,18,32,0.55)';
+    roundRect(ctx, x, 8, 220, 30, 8);
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    // 必修
+    ctx.fillStyle = '#ffcf33';
+    ctx.beginPath();
+    ctx.arc(x + 18, 23, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#8a5a00';
+    ctx.font = `bold 10px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('必', x + 18, 23.5);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#fff';
+    ctx.font = `bold 14px ${FONT}`;
+    ctx.fillText(`${game.requiredTaken}/${game.requiredTotal}`, x + 30, 23);
+    // 選択
+    ctx.fillStyle = '#ffe680';
+    ctx.fillRect(x + 72, 18, 7, 10);
+    ctx.fillStyle = '#fff';
+    ctx.fillText(`× ${game.electiveTaken}`, x + 84, 23);
+    // タイム
+    ctx.fillText(formatTime(game.time), x + 140, 23);
+
+    // 右上のボタン
+    this.hudButtons = [];
+    const r = 17;
+    let bx = w - safeR - 12 - r;
+    const buttons: ('retry' | 'full')[] = this.canFullscreen ? ['full', 'retry'] : ['retry'];
+    for (const id of buttons) {
+      this.hudButtons.push({ id, x: bx, y: 8 + r, r });
+      ctx.fillStyle = 'rgba(20,18,32,0.55)';
+      ctx.beginPath();
+      ctx.arc(bx, 8 + r, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fff';
+      ctx.fillStyle = '#fff';
+      ctx.lineWidth = 2;
+      if (id === 'retry') {
+        ctx.beginPath();
+        ctx.arc(bx, 8 + r, 7, -Math.PI * 0.3, Math.PI * 1.4);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(bx + 7, 8 + r - 9);
+        ctx.lineTo(bx + 8, 8 + r - 2);
+        ctx.lineTo(bx + 1, 8 + r - 4);
+        ctx.fill();
+      } else {
+        const c = 8 + r;
+        for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) {
+          ctx.beginPath();
+          ctx.moveTo(bx + sx * 7, c + sy * 3);
+          ctx.lineTo(bx + sx * 7, c + sy * 7);
+          ctx.lineTo(bx + sx * 3, c + sy * 7);
+          ctx.stroke();
+        }
+      }
+      bx -= r * 2 + 10;
+    }
+  }
+
+  private drawPad(input: Input): void {
+    const ctx = this.ctx;
+    const { dpad, buttons } = input.layout;
+    // 十字キー
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(dpad.x, dpad.y, dpad.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    const arm = dpad.r * 0.36;
+    const len = dpad.r * 0.82;
+    const v = input.padVector;
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
+    ctx.fillRect(dpad.x - arm, dpad.y - len, arm * 2, len * 2);
+    ctx.fillRect(dpad.x - len, dpad.y - arm, len * 2, arm * 2);
+    // 押している方向を明るく
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    const lim = 0.38;
+    if (v.x > lim * Math.hypot(v.x, v.y)) ctx.fillRect(dpad.x + arm, dpad.y - arm, len - arm, arm * 2);
+    if (v.x < -lim * Math.hypot(v.x, v.y)) ctx.fillRect(dpad.x - len, dpad.y - arm, len - arm, arm * 2);
+    if (v.y > lim * Math.hypot(v.x, v.y)) ctx.fillRect(dpad.x - arm, dpad.y + arm, arm * 2, len - arm);
+    if (v.y < -lim * Math.hypot(v.x, v.y)) ctx.fillRect(dpad.x - arm, dpad.y - len, arm * 2, len - arm);
+    // 矢印
+    ctx.fillStyle = 'rgba(30,30,40,0.45)';
+    for (const [ax, ay] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const cx = dpad.x + ax * len * 0.68;
+      const cy = dpad.y + ay * len * 0.68;
+      const sz = arm * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(cx + ax * sz, cy + ay * sz);
+      ctx.lineTo(cx - ay * sz - ax * sz * 0.4, cy + ax * sz - ay * sz * 0.4);
+      ctx.lineTo(cx + ay * sz - ax * sz * 0.4, cy - ax * sz - ay * sz * 0.4);
+      ctx.fill();
+    }
+    // 指の位置
+    if (v.x !== 0 || v.y !== 0) {
+      ctx.fillStyle = 'rgba(255,255,255,0.35)';
+      ctx.beginPath();
+      ctx.arc(dpad.x + v.x * dpad.r * 0.6, dpad.y + v.y * dpad.r * 0.6, arm * 0.9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // ABXY
+    for (const id of Object.keys(buttons) as ButtonId[]) {
+      const b = buttons[id];
+      const on = input.pressedButtons.has(id);
+      const unused = BUTTON_LABEL[id] === '';
+      ctx.fillStyle = on ? 'rgba(255,255,255,0.5)' : unused ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.18)';
+      ctx.strokeStyle = unused ? 'rgba(255,255,255,0.2)' : 'rgba(255,255,255,0.45)';
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = unused ? 'rgba(255,255,255,0.3)' : 'rgba(255,255,255,0.9)';
+      ctx.font = `bold ${Math.round(b.r * 0.75)}px ${FONT}`;
+      ctx.fillText(id, b.x, b.y - (unused ? 0 : b.r * 0.18));
+      if (!unused) {
+        ctx.font = `bold ${Math.round(b.r * 0.36)}px ${FONT}`;
+        ctx.fillText(BUTTON_LABEL[id], b.x, b.y + b.r * 0.45);
+      }
+    }
+  }
+
+  private drawKeyHelp(w: number, h: number): void {
+    const ctx = this.ctx;
+    const text = 'A/D 移動　W・Space ジャンプ　Shift・J ダッシュ　E・K つかむ/投げる　（ダッシュとつかむは方向キーで向きを指定）';
+    ctx.font = `12px ${FONT}`;
+    const tw = ctx.measureText(text).width;
+    ctx.fillStyle = 'rgba(20,18,32,0.5)';
+    roundRect(ctx, w / 2 - tw / 2 - 10, h - 30, tw + 20, 22, 6);
+    ctx.fillStyle = '#fff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, w / 2, h - 19);
+  }
+
+  private drawOverlay(game: Game, w: number, h: number): void {
+    const ctx = this.ctx;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    if (game.phase === 'intro') {
+      const fade = game.phaseTime > 1.5 ? 1 - (game.phaseTime - 1.5) / 0.3 : 1;
+      ctx.globalAlpha = Math.max(0, fade);
+      ctx.fillStyle = '#16142a';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#ffcf33';
+      ctx.font = `bold 15px ${FONT}`;
+      ctx.fillText(game.level.subtitle, w / 2, h / 2 - 34);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `bold 34px ${FONT}`;
+      ctx.fillText(game.level.name, w / 2, h / 2);
+      ctx.fillStyle = 'rgba(255,255,255,0.6)';
+      ctx.fillRect(w / 2 - 90, h / 2 + 26, 180, 1);
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      ctx.font = `13px ${FONT}`;
+      ctx.fillText(`ヒント：${game.level.hint}`, w / 2, h - 32);
+      ctx.globalAlpha = 1;
+    } else if (game.phase === 'dead') {
+      const k = Math.min(1, game.phaseTime / 0.15);
+      ctx.fillStyle = `rgba(120,20,30,${0.28 * k})`;
+      ctx.fillRect(0, 0, w, h);
+      ctx.font = `bold ${Math.round(26 + 6 * (1 - k))}px ${FONT}`;
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = '#1a1626';
+      ctx.strokeText('単位がぶっとんだ！', w / 2, h / 2 - 20);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText('単位がぶっとんだ！', w / 2, h / 2 - 20);
+    } else if (game.phase === 'clear' && game.result) {
+      const r = game.result;
+      const k = Math.min(1, game.phaseTime / 0.3);
+      ctx.fillStyle = `rgba(16,14,30,${0.55 * k})`;
+      ctx.fillRect(0, 0, w, h);
+      const pw = Math.min(360, w - 40);
+      const ph = Math.min(260, h - 30);
+      const px = w / 2 - pw / 2;
+      const py = h / 2 - ph / 2 + (1 - k) * 30;
+      // 成績表
+      ctx.fillStyle = '#2a2a33';
+      roundRect(ctx, px - 3, py - 3, pw + 6, ph + 6, 6);
+      ctx.fillStyle = '#fbf8ee';
+      roundRect(ctx, px, py, pw, ph, 4);
+      ctx.fillStyle = '#2f5d8a';
+      ctx.fillRect(px, py, pw, 34);
+      ctx.fillStyle = '#fff';
+      ctx.font = `bold 17px ${FONT}`;
+      ctx.fillText(`成績表 ― ${game.level.name}`, w / 2, py + 17);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#2a2a33';
+      ctx.font = `bold 15px ${FONT}`;
+      const lx = px + 22;
+      let ly = py + 56;
+      const rows: [string, string][] = [
+        ['タイム', formatTime(r.time)],
+        ['目標タイム', formatTime(game.level.targetTime)],
+        ['必修単位', `${r.required} / ${r.requiredTotal}`],
+        ['選択単位', `${r.elective} / ${r.electiveTotal}`],
+        ['ぶっとんだ回数', `${r.deaths} 回`],
+      ];
+      for (const [a, b] of rows) {
+        ctx.fillStyle = '#6b6b78';
+        ctx.font = `13px ${FONT}`;
+        ctx.fillText(a, lx, ly);
+        ctx.fillStyle = '#2a2a33';
+        ctx.font = `bold 15px ${FONT}`;
+        ctx.fillText(b, lx + 100, ly);
+        ly += 28;
+      }
+      // 評価のハンコ
+      const gx = px + pw - 62;
+      const gy = py + 96;
+      ctx.save();
+      ctx.translate(gx, gy);
+      ctx.rotate(-0.15);
+      ctx.strokeStyle = r.grade === 'F' ? '#555' : '#d42f2f';
+      ctx.fillStyle = ctx.strokeStyle;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, 30, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.font = `bold 38px ${FONT}`;
+      ctx.fillText(r.grade, 0, 2);
+      ctx.restore();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = r.grade === 'F' ? '#555' : '#d42f2f';
+      ctx.font = `bold 12px ${FONT}`;
+      ctx.fillText(r.grade === 'F' ? '必修を落とした…' : '単位認定！', gx, gy + 46);
+      if (r.grade === 'F') ctx.fillText('再履修', gx, gy + 62);
+      if (game.phaseTime > 1.0) {
+        ctx.fillStyle = '#6b6b78';
+        ctx.font = `12px ${FONT}`;
+        ctx.fillText('A / Space でもう一度', w / 2, py + ph - 16);
+      }
+    }
+  }
+}
+
+export function formatTime(t: number): string {
+  const m = Math.floor(t / 60);
+  const s = t - m * 60;
+  return `${m}:${s.toFixed(1).padStart(4, '0')}`;
+}
+
+function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, r);
+  ctx.fill();
+}
+
+function clamp(v: number, a: number, b: number): number {
+  return Math.max(a, Math.min(b, v));
+}
+
+function mod(a: number, n: number): number {
+  return ((a % n) + n) % n;
+}
+
+export function cssVar(name: string): number {
+  return parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name)) || 0;
+}
