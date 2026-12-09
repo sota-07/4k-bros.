@@ -1,16 +1,56 @@
 import { Game } from './game';
 import { Input } from './input';
 import { buildTestStage } from './level';
-import { buildYear1 } from './stages/year1';
 import { Renderer, cssVar } from './render';
+import { StageSelect } from './select';
+import { STAGES, type StageId, loadProgress, recordClear, saveProgress } from './stages';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
-// #test で操作テスト用の試験ステージ、それ以外は 1 年ステージ
-const game = new Game(location.hash === '#test' ? buildTestStage() : buildYear1());
 const input = new Input(canvas);
 const renderer = new Renderer(ctx);
 const portraitTouch = matchMedia('(orientation: portrait) and (pointer: coarse)');
+
+const select = new StageSelect(loadProgress());
+// #test で操作テスト用の試験ステージ（ステージ選択は出さない）
+const testMode = location.hash === '#test';
+let game: Game | null = testMode ? new Game(buildTestStage()) : null;
+let stageId: StageId | null = null;
+let recorded = false;
+
+function startStage(id: StageId): void {
+  const stage = STAGES.find((s) => s.id === id)!;
+  stageId = id;
+  recorded = false;
+  game = new Game(stage.build());
+  input.menuMode = false;
+  renderer.resetCamera();
+}
+
+function backToSelect(): void {
+  if (testMode && game) {
+    game.reset();
+    return;
+  }
+  game = null;
+  input.menuMode = true;
+  select.open(stageId ?? undefined);
+}
+input.menuMode = !game;
+
+/** ゴールしたら成績を記録して、新しく解放されたステージを知らせる */
+function recordIfCleared(): void {
+  if (!game || !stageId || recorded || game.phase !== 'clear' || !game.result) return;
+  recorded = true;
+  const after = game.result.after;
+  const unlocked = recordClear(select.progress, stageId, { grade: after.grade, total: after.total });
+  saveProgress(select.progress);
+  const first = unlocked[0];
+  if (first) {
+    select.say(`${first.name}ステージが解放された！`, '#ffcf33');
+    stageId = first.id;
+  }
+}
 
 const root = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void };
 renderer.canFullscreen = !!(root.requestFullscreen || root.webkitRequestFullscreen);
@@ -45,16 +85,27 @@ async function toggleFullscreen(): Promise<void> {
 }
 
 input.onTap = (x, y) => {
+  if (!game) {
+    const card = renderer.selectCards.find((c) => x >= c.x && x <= c.x + c.w && y >= c.y - 50 && y <= c.y + c.h);
+    if (card) {
+      const id = select.choose(card.index);
+      if (id) startStage(id);
+    }
+    return;
+  }
   for (const b of renderer.hudButtons) {
     if (Math.hypot(x - b.x, y - b.y) < b.r + 8) {
       if (b.id === 'retry') game.reset();
+      else if (b.id === 'menu') backToSelect();
       else void toggleFullscreen();
     }
   }
 };
 input.onKey = (code) => {
-  if (code === 'KeyR') game.reset();
   if (code === 'KeyF') void toggleFullscreen();
+  if (!game) return;
+  if (code === 'KeyR') game.reset();
+  if (code === 'Escape') backToSelect();
 };
 
 const STEP = 1 / 60;
@@ -67,14 +118,24 @@ function frame(now: number): void {
   if (!portraitTouch.matches) {
     acc += dt;
     while (acc >= STEP) {
-      game.update(STEP, state);
+      if (game) {
+        game.update(STEP, state);
+        recordIfCleared();
+        if (game.exitRequested) backToSelect();
+      } else {
+        const id = select.update(STEP, state);
+        if (id) startStage(id);
+      }
       acc -= STEP;
     }
   }
-  renderer.draw(game, input, dt);
+  if (game) renderer.draw(game, input, dt);
+  else renderer.drawSelect(select, input.touchMode, dt);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
 // テスト・デバッグ用
-(window as unknown as { __game: Game }).__game = game;
+Object.assign(window as object, {
+  __app: { get game() { return game; }, select, startStage, backToSelect },
+});

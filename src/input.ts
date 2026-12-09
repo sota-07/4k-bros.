@@ -49,6 +49,8 @@ export class Input {
   /** 画面上部（HUD のボタンなど）をタップしたとき */
   onTap: (x: number, y: number) => void = () => {};
   onKey: (code: string) => void = () => {};
+  /** メニュー画面のときは、どこをタップしても onTap に渡す（コントローラーは使わない） */
+  menuMode = false;
 
   constructor(private el: HTMLElement) {
     this.touchMode = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -66,7 +68,7 @@ export class Input {
 
     el.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'touch') this.touchMode = true;
-      if (e.pointerType === 'mouse' && !this.touchMode) {
+      if (this.menuMode || (e.pointerType === 'mouse' && !this.touchMode)) {
         this.onTap(e.clientX, e.clientY);
         return;
       }

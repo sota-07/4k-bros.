@@ -220,6 +220,8 @@ export class Game {
   particles: Particle[] = [];
   respawn = { x: 0, y: 0 };
   result: Report | null = null;
+  /** リザルトを見終わって、ボタンが押された（ステージ選択へ戻る合図） */
+  exitRequested = false;
   /** 画面を揺らす残り時間 */
   shake = 0;
   private prev: InputState = emptyInput();
@@ -240,6 +242,7 @@ export class Game {
     this.penalties = [];
     this.platforms = [];
     this.result = null;
+    this.exitRequested = false;
     for (const e of L.entities) {
       const px = e.x * TILE;
       const py = e.y * TILE;
@@ -358,9 +361,9 @@ export class Game {
       case 'clear': {
         const finalAt = this.resultFinalAt();
         if (anyPressed) {
-          // 演出中に押したら最終結果まで飛ばす。最終結果のあとに押したらもう一度
+          // 演出中に押したら最終結果まで飛ばす。最終結果のあとに押したら終わり
           if (this.phaseTime < finalAt) this.phaseTime = finalAt;
-          else if (this.phaseTime > finalAt + 0.8) this.reset();
+          else if (this.phaseTime > finalAt + 0.8) this.exitRequested = true;
         }
         break;
       }
