@@ -1094,7 +1094,7 @@ export class Renderer {
       ctx.fillRect(0, 0, w, h);
       ctx.fillStyle = '#ffcf33';
       ctx.font = `bold 15px ${FONT}`;
-      ctx.fillText(game.level.subtitle, w / 2, h / 2 - 34);
+      if (game.level.subtitle) ctx.fillText(game.level.subtitle, w / 2, h / 2 - 34);
       ctx.fillStyle = '#ffffff';
       ctx.font = `bold 34px ${FONT}`;
       ctx.fillText(game.level.name, w / 2, h / 2);

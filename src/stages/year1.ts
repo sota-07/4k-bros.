@@ -1,4 +1,4 @@
-// 1 年ステージ（前期）：春のキャンパス
+// 1 年ステージ：春のキャンパス
 // 新しい要素：寝坊の足場・睡魔とドリンク（エナジー / メガビタ）・二度寝ふとん・スマホ頭（引き寄せ）
 import { type Level, LevelBuilder, Tile } from '../level';
 
@@ -84,7 +84,7 @@ export function buildYear1(): Level {
   return {
     theme: 'spring',
     name: '1年',
-    subtitle: '前期',
+    subtitle: '',
     hint: '睡魔にはエナジーが効く',
     targetTime: 75,
     width: W,
