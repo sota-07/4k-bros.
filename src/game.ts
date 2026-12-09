@@ -1,4 +1,5 @@
 // ゲームの中身（物理・当たり判定・状態）。描画や DOM には触らない。
+import { type Report, makeReport } from './grading';
 import { type Level, TILE, Tile, tileAt } from './level';
 
 export interface InputState {
@@ -47,6 +48,13 @@ export const P = {
   staminaClimbJump: 27,
   grabCooldown: 0.18,
   carryJumpMul: 0.92,
+  /** 被弾したときの吹っ飛び */
+  hurtKnockX: 170,
+  hurtKnockY: 230,
+  /** 被弾後、操作がきかない時間 */
+  hurtTime: 0.35,
+  /** 被弾後の無敵時間 */
+  invulnTime: 1.5,
 };
 
 export interface Body {
@@ -77,6 +85,10 @@ export interface Player extends Body {
   stamina: number;
   wallSliding: boolean;
   carrying: Item | null;
+  /** 被弾して操作がきかない残り時間 */
+  hurt: number;
+  /** 無敵の残り時間（点滅） */
+  invuln: number;
   /** アニメーション用 */
   runTime: number;
 }
@@ -108,8 +120,6 @@ export interface Coin {
   x: number;
   y: number;
   taken: boolean;
-  /** チェックポイントを通って確定したか */
-  committed: boolean;
 }
 
 export interface Checkpoint {
@@ -131,28 +141,43 @@ export interface Particle {
   text?: string;
 }
 
-export type Grade = 'S' | 'A' | 'B' | 'C' | 'F';
-
-export interface Result {
-  time: number;
-  required: number;
-  requiredTotal: number;
-  elective: number;
-  electiveTotal: number;
-  deaths: number;
-  grade: Grade;
-}
-
-export type Phase = 'intro' | 'play' | 'dead' | 'clear';
+export type Phase = 'intro' | 'play' | 'fall' | 'clear';
 
 const INTRO_TIME = 1.8;
-const DEATH_TIME = 0.9;
+const FALL_TIME = 0.8;
+/** 穴・トゲは被弾何回分か */
+export const FALL_HITS = 2;
+
+// リザルト演出の時間配分（秒）
+export const RESULT = {
+  /** 被弾前の成績を見せる時間 */
+  intro: 1.6,
+  /** 被弾 1 回ぶんの演出 */
+  perHit: 0.7,
+  /** 最後の被弾から最終結果までの間 */
+  outro: 0.5,
+};
+
+export interface ResultView {
+  report: Report;
+  /** 反映済みの被弾回数 */
+  applied: number;
+  /** 最後に反映してからの時間 */
+  sinceApplied: number;
+  /** 最終結果を出しているか */
+  final: boolean;
+  /** 最終結果を出してからの時間 */
+  sinceFinal: number;
+}
 
 export class Game {
   phase: Phase = 'intro';
   phaseTime = 0;
   time = 0;
-  deaths = 0;
+  /** 被弾回数（穴・トゲは 2 回分） */
+  hits = 0;
+  /** 穴・トゲに落ちた回数 */
+  falls = 0;
   player!: Player;
   items: Item[] = [];
   enemies: Enemy[] = [];
@@ -161,7 +186,7 @@ export class Game {
   goal = { x: 0, y: 0, w: 28, h: 40 };
   particles: Particle[] = [];
   respawn = { x: 0, y: 0 };
-  result: Result | null = null;
+  result: Report | null = null;
   /** 画面を揺らす残り時間 */
   shake = 0;
   private prev: InputState = emptyInput();
@@ -179,7 +204,8 @@ export class Game {
     this.checkpoints = [];
     this.particles = [];
     this.time = 0;
-    this.deaths = 0;
+    this.hits = 0;
+    this.falls = 0;
     this.result = null;
     for (const e of L.entities) {
       const px = e.x * TILE;
@@ -192,8 +218,8 @@ export class Game {
           this.checkpoints.push({ x: px + TILE / 2, y: py + TILE, active: false });
           break;
         case 'required':
-        case 'elective':
-          this.coins.push({ required: e.kind === 'required', x: px + TILE / 2, y: py + TILE / 2, taken: false, committed: false });
+        case 'attendance':
+          this.coins.push({ required: e.kind === 'required', x: px + TILE / 2, y: py + TILE / 2, taken: false });
           break;
         case 'kakomon': {
           const x = px + TILE / 2 - 11;
@@ -224,7 +250,7 @@ export class Game {
       facing: 1, onGround: false, coyote: 0, jumpBuffer: 0, varJump: false,
       canDash: true, dashTimer: 0, dashDirX: 0, dashDirY: 0, wallLock: 0,
       climbing: false, grabCooldown: 0, stamina: P.stamina, wallSliding: false,
-      carrying: null, runTime: 0,
+      carrying: null, hurt: 0, invuln: 0, runTime: 0,
     };
   }
 
@@ -234,8 +260,28 @@ export class Game {
   get requiredTaken(): number {
     return this.coins.filter((c) => c.required && c.taken).length;
   }
-  get electiveTaken(): number {
+  get attendanceTaken(): number {
     return this.coins.filter((c) => !c.required && c.taken).length;
+  }
+  get attendanceTotal(): number {
+    return this.coins.filter((c) => !c.required).length;
+  }
+
+  /** リザルト演出のいまの状態 */
+  resultView(): ResultView | null {
+    const report = this.result;
+    if (!report) return null;
+    const t = this.phaseTime;
+    const hits = report.steps.length;
+    const applied = Math.max(0, Math.min(hits, Math.floor((t - RESULT.intro) / RESULT.perHit) + 1));
+    const finalAt = this.resultFinalAt();
+    const sinceApplied = applied === 0 ? t : t - (RESULT.intro + (applied - 1) * RESULT.perHit);
+    return { report, applied, sinceApplied, final: t >= finalAt, sinceFinal: t - finalAt };
+  }
+
+  private resultFinalAt(): number {
+    const hits = this.result?.steps.length ?? 0;
+    return hits === 0 ? RESULT.intro : RESULT.intro + (hits - 1) * RESULT.perHit + RESULT.perHit + RESULT.outro;
   }
 
   update(dt: number, input: InputState): void {
@@ -248,16 +294,28 @@ export class Game {
       case 'intro':
         if (this.phaseTime > INTRO_TIME || (anyPressed && this.phaseTime > 0.15)) this.setPhase('play');
         break;
-      case 'play':
+      case 'play': {
         this.time += dt;
-        this.updatePlayer(dt, input, pressed);
+        const p = this.player;
+        p.invuln = Math.max(0, p.invuln - dt);
+        p.hurt = Math.max(0, p.hurt - dt);
+        // 吹っ飛んでいるあいだは操作できない
+        if (p.hurt > 0) this.updatePlayer(dt, emptyInput(), () => false);
+        else this.updatePlayer(dt, input, pressed);
         break;
-      case 'dead':
-        if (this.phaseTime > DEATH_TIME) this.respawnAfterDeath();
+      }
+      case 'fall':
+        if (this.phaseTime > FALL_TIME) this.respawnAfterFall();
         break;
-      case 'clear':
-        if (anyPressed && this.phaseTime > 1.0) this.reset();
+      case 'clear': {
+        const finalAt = this.resultFinalAt();
+        if (anyPressed) {
+          // 演出中に押したら最終結果まで飛ばす。最終結果のあとに押したらもう一度
+          if (this.phaseTime < finalAt) this.phaseTime = finalAt;
+          else if (this.phaseTime > finalAt + 0.8) this.reset();
+        }
         break;
+      }
     }
 
     this.updateItems(dt);
@@ -520,20 +578,22 @@ export class Game {
     for (let ty = ty0; ty <= ty1; ty++)
       for (let tx = tx0; tx <= tx1; tx++)
         if (tileAt(this.level, tx, ty) === Tile.Spike && overlap(p, { x: tx * TILE + 2, y: ty * TILE + 8, w: TILE - 4, h: TILE - 8 })) {
-          this.die();
+          this.fall();
           return;
         }
     // 穴に落ちた
     if (p.y > this.level.height * TILE + 16) {
-      this.die();
+      this.fall();
       return;
     }
     // 敵
-    const hurt = shrink(p, 2);
-    for (const e of this.enemies) {
-      if (e.alive && overlap(hurt, enemyBox(e))) {
-        this.die();
-        return;
+    if (p.invuln <= 0) {
+      const box = shrink(p, 2);
+      for (const e of this.enemies) {
+        if (e.alive && overlap(box, enemyBox(e))) {
+          this.takeHit(e);
+          break;
+        }
       }
     }
     // 単位
@@ -547,7 +607,7 @@ export class Game {
           this.burst(c.x, c.y, 14, '#ffe066');
           this.shake = 0.1;
         } else {
-          this.popText(c.x, c.y - 6, '+1', '#fff3b0');
+          this.popText(c.x, c.y - 6, '出席', '#fff3b0');
           this.burst(c.x, c.y, 4, '#fff3b0');
         }
       }
@@ -558,7 +618,6 @@ export class Game {
         for (const other of this.checkpoints) other.active = false;
         cp.active = true;
         this.respawn = { x: cp.x - P.w / 2, y: cp.y - P.h };
-        for (const c of this.coins) if (c.taken) c.committed = true;
         this.popText(cp.x, cp.y - 40, 'セーブ！', '#b8f5c8');
       }
     }
@@ -566,30 +625,60 @@ export class Game {
     if (overlap(p, this.goal)) this.finish();
   }
 
-  private die(): void {
+  /** 敵に当たった：吹っ飛んで被弾回数 +1（死なない） */
+  private takeHit(e: Enemy): void {
     const p = this.player;
-    this.deaths++;
-    this.shake = 0.3;
-    this.burst(p.x + p.w / 2, p.y + p.h / 2, 24, '#ffffff');
-    // チェックポイント以降に取った単位がぶっとぶ
-    for (const c of this.coins) {
-      if (c.taken && !c.committed) {
-        c.taken = false;
-        this.particles.push({
-          x: p.x + p.w / 2, y: p.y + p.h / 2,
-          vx: (Math.random() - 0.5) * 260, vy: -150 - Math.random() * 160,
-          life: 1.0, maxLife: 1.0, color: c.required ? '#ffe066' : '#fff3b0', size: c.required ? 7 : 4, gravity: 500,
-        });
-      }
-    }
-    if (p.carrying) {
-      p.carrying.carried = false;
-      p.carrying = null;
-    }
-    this.setPhase('dead');
+    this.hits++;
+    const dir = p.x + p.w / 2 < e.x ? -1 : 1;
+    p.vx = dir * P.hurtKnockX;
+    p.vy = -P.hurtKnockY;
+    p.remX = p.remY = 0;
+    p.hurt = P.hurtTime;
+    p.invuln = P.invulnTime;
+    p.dashTimer = 0;
+    p.climbing = false;
+    p.facing = dir === 1 ? -1 : 1;
+    this.dropCarried();
+    this.shake = 0.25;
+    this.scatterAttendance(p.x + p.w / 2, p.y + p.h / 2, 5);
+    this.popText(p.x + p.w / 2, p.y - 10, `被弾！ ×${this.hits}`, '#ff8a8a');
   }
 
-  private respawnAfterDeath(): void {
+  /** 穴・トゲ：チェックポイントに戻されて、被弾 2 回分 */
+  private fall(): void {
+    const p = this.player;
+    this.hits += FALL_HITS;
+    this.falls++;
+    this.shake = 0.3;
+    this.burst(p.x + p.w / 2, Math.min(p.y + p.h / 2, this.level.height * TILE), 20, '#ffffff');
+    this.scatterAttendance(p.x + p.w / 2, Math.min(p.y, this.level.height * TILE - 20), 8);
+    this.dropCarried();
+    this.setPhase('fall');
+  }
+
+  /** 出席コインが飛び散る演出（実際に減るのはリザルト） */
+  private scatterAttendance(x: number, y: number, n: number): void {
+    for (let i = 0; i < n; i++) {
+      this.particles.push({
+        x, y,
+        vx: (Math.random() - 0.5) * 280, vy: -160 - Math.random() * 170,
+        life: 0.9, maxLife: 0.9, color: '#ffe680', size: 5, gravity: 600,
+      });
+    }
+  }
+
+  private dropCarried(): void {
+    const p = this.player;
+    if (!p.carrying) return;
+    const it = p.carrying;
+    p.carrying = null;
+    it.carried = false;
+    it.thrown = false;
+    it.vx = -p.facing * 60;
+    it.vy = -120;
+  }
+
+  private respawnAfterFall(): void {
     // 過去問と敵はステージ開始時の状態に戻す
     for (const it of this.items) {
       it.x = it.spawnX;
@@ -604,27 +693,22 @@ export class Game {
       e.t = 0;
     }
     this.spawnPlayer();
+    this.player.invuln = 1.0;
     this.setPhase('play');
   }
 
   private finish(): void {
     const p = this.player;
     p.vx = 0;
-    const L = this.level;
-    const req = this.requiredTaken;
-    const reqTotal = this.requiredTotal;
-    const ratio = this.time / L.targetTime;
-    let grade: Grade = ratio <= 1 ? 'S' : ratio <= 1.3 ? 'A' : ratio <= 1.6 ? 'B' : 'C';
-    if (req < reqTotal) grade = 'F';
-    this.result = {
+    this.result = makeReport({
+      attendance: this.attendanceTaken,
+      attendanceTotal: this.attendanceTotal,
+      required: this.requiredTaken,
+      requiredTotal: this.requiredTotal,
       time: this.time,
-      required: req,
-      requiredTotal: reqTotal,
-      elective: this.electiveTaken,
-      electiveTotal: this.coins.length - reqTotal,
-      deaths: this.deaths,
-      grade,
-    };
+      targetTime: this.level.targetTime,
+      hits: this.hits,
+    });
     this.burst(this.goal.x + 14, this.goal.y + 10, 30, '#ffe066');
     this.setPhase('clear');
   }

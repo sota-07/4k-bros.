@@ -92,9 +92,12 @@ describe('試験ステージ', () => {
       });
       return g;
     };
-    expect(jumpAcross(false).phase).toBe('dead');
+    const ng = jumpAcross(false);
+    expect(ng.phase).toBe('fall');
+    expect(ng.hits).toBe(2);
     const ok = jumpAcross(true);
     expect(ok.phase).toBe('play');
+    expect(ok.hits).toBe(0);
     expect(ok.player.x).toBeGreaterThan(61 * TILE);
     expect(ok.player.onGround).toBe(true);
   });
@@ -153,13 +156,22 @@ describe('試験ステージ', () => {
     });
     expect(suima.alive).toBe(false);
     expect(g.phase).toBe('play');
+    expect(g.hits).toBe(0);
     expect(g.player.x).toBeGreaterThan(109 * TILE);
   });
 
-  it('過去問なしで睡魔にぶつかるとアウト（通路は飛び越えられない）', () => {
+  it('睡魔にぶつかると死なずに吹っ飛び、被弾回数が増える（無敵中は増えない）', () => {
     const g = setup(95, 14);
-    run(g, 60 * 8, (_g, f) => ({ right: true, jump: f % 20 < 10 }));
-    expect(g.phase).toBe('dead');
+    let firstHitFrame = -1;
+    run(g, 60 * 3, (g, f) => {
+      if (g.hits > 0 && firstHitFrame < 0) firstHitFrame = f;
+      return { right: true };
+    });
+    expect(g.phase).toBe('play');
+    expect(firstHitFrame).toBeGreaterThan(0);
+    // 3 秒押しっぱなしでも、無敵時間があるので 1 回ずつしか増えない
+    expect(g.hits).toBeGreaterThanOrEqual(1);
+    expect(g.hits).toBeLessThanOrEqual(2);
   });
 
   it('酒の足場を、酒が下がったすきに越えてゴールできる', () => {
@@ -190,22 +202,52 @@ describe('試験ステージ', () => {
       return { right: true, jump: jumpHold > 0 };
     });
     expect(g.phase).toBe('clear');
+    expect(g.hits).toBe(0);
   });
 
-  it('ゴールすると成績が出て、必修を取り逃すと F', () => {
+  it('ゴールすると、被弾前と被弾後の成績が出る', () => {
     const g = setup(143, 14);
+    g.hits = 3;
     run(g, 120, () => ({ right: true }));
     expect(g.phase).toBe('clear');
-    expect(g.result?.grade).toBe('F');
+    const r = g.result!;
+    expect(r.steps).toHaveLength(3);
+    expect(r.after.attendance).toBeLessThanOrEqual(r.before.attendance);
+    expect(r.stats.requiredTotal).toBe(3);
   });
 
-  it('アウトになると、チェックポイント後に取った単位はぶっとぶ', () => {
+  it('リザルト演出は 1 回ずつ被弾を反映し、ボタンで最後まで飛ばせる', () => {
+    const g = setup(143, 14);
+    g.hits = 4;
+    run(g, 120, () => ({ right: true }));
+    expect(g.resultView()!.applied).toBe(0);
+    for (let i = 0; i < 60 * 2.5; i++) g.update(DT, emptyInput());
+    const mid = g.resultView()!;
+    expect(mid.applied).toBeGreaterThan(0);
+    expect(mid.final).toBe(false);
+    g.update(DT, { ...emptyInput(), jump: true });
+    const end = g.resultView()!;
+    expect(end.final).toBe(true);
+    expect(end.applied).toBe(4);
+    expect(g.phase).toBe('clear');
+  });
+
+  it('穴に落ちるとチェックポイントに戻され、被弾 2 回分。集めた出席は減らない', () => {
     const g = setup(3, 20);
     const coin = g.coins.find((c) => !c.required)!;
     coin.taken = true;
     g.player.y = 30 * TILE;
     g.update(DT, emptyInput());
-    expect(g.phase).toBe('dead');
-    expect(coin.taken).toBe(false);
+    expect(g.phase).toBe('fall');
+    expect(g.hits).toBe(2);
+    for (let i = 0; i < 60; i++) g.update(DT, emptyInput());
+    expect(g.phase).toBe('play');
+    expect(coin.taken).toBe(true);
+  });
+
+  it('出席コインは 40 枚以上、必修は 3 枚', () => {
+    const g = new Game(buildTestStage());
+    expect(g.attendanceTotal).toBeGreaterThanOrEqual(40);
+    expect(g.requiredTotal).toBe(3);
   });
 });
