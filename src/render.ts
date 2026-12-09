@@ -3,7 +3,9 @@ import { type AlarmPlatform, type Enemy, type Game, type Item, type Player, P } 
 import { GRADING, coinsLost } from './grading';
 import { type ButtonId, BUTTON_LABEL, type Input } from './input';
 import { type DecorKind, TILE, Tile, isSolidTile, tileAt } from './level';
+import type { StageSelect } from './select';
 import { type PlayerPose, type PlayerSprites, bakePlayerSprites } from './sprites';
+import { STAGES, isUnlocked } from './stages';
 
 /** 画面の縦に映る範囲（ワールド px） */
 export const VIEW_H = 216;
@@ -21,7 +23,9 @@ export class Renderer {
   scale = 1;
   viewW = 480;
   /** HUD のボタン（CSS px） */
-  hudButtons: { id: 'retry' | 'full'; x: number; y: number; r: number }[] = [];
+  hudButtons: { id: HudButtonId; x: number; y: number; r: number }[] = [];
+  /** ステージ選択のカード（CSS px） */
+  selectCards: { index: number; x: number; y: number; w: number; h: number }[] = [];
   canFullscreen = false;
   /** ノッチなどのセーフエリア（CSS px） */
   safe = { left: 0, right: 0, bottom: 0 };
@@ -924,6 +928,165 @@ export class Renderer {
 
   // ───────────── HUD ─────────────
 
+  // ───────────── ステージ選択 ─────────────
+
+  /** 次に描くとき、カメラを主人公の位置へ一気に合わせる */
+  resetCamera(): void {
+    this.cam.ready = false;
+  }
+
+  drawSelect(sel: StageSelect, touch: boolean, dt: number): void {
+    this.t += dt;
+    const ctx = this.ctx;
+    const cw = ctx.canvas.width;
+    const ch = ctx.canvas.height;
+    ctx.imageSmoothingEnabled = false;
+    // 背景はキャンパスをゆっくり流す
+    this.cam.x += dt * 14;
+    this.cam.y = 168;
+    this.drawCampusSpring(cw, ch);
+    ctx.save();
+    ctx.setTransform(this.scale, 0, 0, this.scale, -this.cam.x * this.scale, -this.cam.y * this.scale);
+    this.drawPetals();
+    ctx.restore();
+
+    ctx.save();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    const w = cw / this.dpr;
+    const h = ch / this.dpr;
+    ctx.fillStyle = 'rgba(22,20,42,0.45)';
+    ctx.fillRect(0, 0, w, h);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    // タイトル
+    const titleY = Math.max(30, h * 0.12);
+    ctx.font = `bold 26px ${FONT}`;
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = '#16142a';
+    ctx.strokeText('単位ぶっとび君', w / 2, titleY);
+    ctx.fillStyle = '#ffcf33';
+    ctx.fillText('単位ぶっとび君', w / 2, titleY);
+    ctx.font = `bold 13px ${FONT}`;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('ステージをえらぶ', w / 2, titleY + 26);
+
+    // カード
+    const left = this.safe.left + 16;
+    const right = w - this.safe.right - 16;
+    const n = STAGES.length;
+    const gap = 10;
+    const cardW = Math.min(124, (right - left - gap * (n - 1)) / n);
+    const cardH = Math.min(150, h * 0.46);
+    const totalW = cardW * n + gap * (n - 1);
+    const x0 = (left + right) / 2 - totalW / 2;
+    const y0 = h * 0.52 - cardH / 2 + 8;
+    this.selectCards = [];
+    STAGES.forEach((stage, i) => {
+      const selected = i === sel.cursor;
+      const unlocked = isUnlocked(stage, sel.progress);
+      const rec = sel.progress[stage.id];
+      let x = x0 + i * (cardW + gap);
+      const lift = selected ? 6 + Math.sin(this.t * 4) * 2 : 0;
+      if (selected && sel.shake > 0) x += Math.sin(sel.shake * 60) * 4;
+      const y = y0 - lift;
+      this.selectCards.push({ index: i, x, y, w: cardW, h: cardH });
+      const job = stage.id === 'job';
+
+      // 札
+      ctx.fillStyle = selected ? '#ffcf33' : 'rgba(22,20,42,0.6)';
+      roundRect(ctx, x - 3, y - 3, cardW + 6, cardH + 6, 12);
+      ctx.fillStyle = !unlocked ? '#5d5a6e' : job ? '#2f3b55' : '#fbf8ec';
+      roundRect(ctx, x, y, cardW, cardH, 10);
+      // 上の帯
+      ctx.fillStyle = !unlocked ? '#46435a' : job ? '#1c2438' : '#2c5f8a';
+      ctx.beginPath();
+      ctx.roundRect(x, y, cardW, 34, [10, 10, 0, 0]);
+      ctx.fill();
+      ctx.fillStyle = unlocked ? '#ffffff' : '#a9a6b8';
+      ctx.font = `bold 20px ${FONT}`;
+      ctx.fillText(stage.name, x + cardW / 2, y + 18);
+
+      const cx = x + cardW / 2;
+      const cy = y + 34 + (cardH - 34) / 2;
+      if (!unlocked) {
+        this.drawLock(cx, cy - 12);
+        ctx.fillStyle = '#d8d5e6';
+        ctx.font = `bold 10px ${FONT}`;
+        const need = STAGES.find((s) => s.id === stage.unlockAfter)?.name ?? '';
+        ctx.fillText(`${need}をクリア`, cx, cy + 22);
+        ctx.fillText('で解放', cx, cy + 36);
+      } else if (rec) {
+        // いちばん良い成績のハンコ
+        const color = rec.grade === 'F' ? '#7a7a7a' : '#d23a3a';
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(cx, cy - 8, 22, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.font = `bold 26px ${FONT}`;
+        ctx.fillText(rec.grade, cx, cy - 7);
+        ctx.fillStyle = job ? '#d8e2f5' : '#4a4658';
+        ctx.font = `bold 11px ${FONT}`;
+        ctx.fillText(`ベスト ${rec.total}点`, cx, cy + 30);
+      } else {
+        ctx.fillStyle = job ? '#d8e2f5' : '#8a8598';
+        ctx.font = `bold 13px ${FONT}`;
+        ctx.fillText('未履修', cx, cy - 6);
+      }
+      if (unlocked && !stage.ready) {
+        ctx.fillStyle = 'rgba(210,58,58,0.9)';
+        roundRect(ctx, cx - 26, y + 40, 52, 16, 8);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `bold 10px ${FONT}`;
+        ctx.fillText('準備中', cx, y + 48);
+      }
+      // 選んでいるカードの上に主人公
+      if (selected) {
+        const img = this.sprites[(Math.floor(this.t * 2) % 2 === 0) ? 'stand' : 'jump'].normal;
+        const k = 2;
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(img, cx - (img.width * k) / 2, y - img.height * k - 6, img.width * k, img.height * k);
+      }
+    });
+
+    // お知らせ
+    if (sel.notice) {
+      const a = Math.min(1, (3 - sel.notice.t) / 0.4);
+      ctx.globalAlpha = Math.max(0, a);
+      ctx.font = `bold 14px ${FONT}`;
+      const tw = ctx.measureText(sel.notice.text).width + 28;
+      const ny = y0 + cardH + 24;
+      ctx.fillStyle = 'rgba(22,20,42,0.85)';
+      roundRect(ctx, w / 2 - tw / 2, ny - 14, tw, 28, 14);
+      ctx.fillStyle = sel.notice.color;
+      ctx.fillText(sel.notice.text, w / 2, ny);
+      ctx.globalAlpha = 1;
+    } else {
+      ctx.fillStyle = 'rgba(255,255,255,0.8)';
+      ctx.font = `12px ${FONT}`;
+      ctx.fillText(touch ? 'カードをタップしてスタート' : '← → でえらぶ ／ Space・A で決定', w / 2, Math.min(h - 18, y0 + cardH + 24));
+    }
+    ctx.restore();
+  }
+
+  private drawLock(cx: number, cy: number): void {
+    const ctx = this.ctx;
+    ctx.strokeStyle = '#d8d5e6';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 6, 8, Math.PI, 0);
+    ctx.lineTo(cx + 8, cy);
+    ctx.moveTo(cx - 8, cy);
+    ctx.lineTo(cx - 8, cy - 6);
+    ctx.stroke();
+    ctx.fillStyle = '#d8d5e6';
+    roundRect(ctx, cx - 12, cy, 24, 18, 3);
+    ctx.fillStyle = '#5d5a6e';
+    ctx.fillRect(cx - 1.5, cy + 6, 3, 6);
+  }
+
   private drawHud(game: Game, w: number): void {
     const ctx = this.ctx;
     const safeL = this.safe.left;
@@ -970,7 +1133,7 @@ export class Renderer {
     this.hudButtons = [];
     const r = 17;
     let bx = w - safeR - 12 - r;
-    const buttons: ('retry' | 'full')[] = this.canFullscreen ? ['full', 'retry'] : ['retry'];
+    const buttons: HudButtonId[] = this.canFullscreen ? ['full', 'retry', 'menu'] : ['retry', 'menu'];
     for (const id of buttons) {
       this.hudButtons.push({ id, x: bx, y: 8 + r, r });
       ctx.fillStyle = 'rgba(20,18,32,0.55)';
@@ -980,7 +1143,10 @@ export class Renderer {
       ctx.strokeStyle = '#fff';
       ctx.fillStyle = '#fff';
       ctx.lineWidth = 2;
-      if (id === 'retry') {
+      if (id === 'menu') {
+        // ステージ選択へ（3 本線）
+        for (let i = -1; i <= 1; i++) ctx.fillRect(bx - 7, 8 + r + i * 5 - 1, 14, 2);
+      } else if (id === 'retry') {
         ctx.beginPath();
         ctx.arc(bx, 8 + r, 7, -Math.PI * 0.3, Math.PI * 1.4);
         ctx.stroke();
@@ -1338,7 +1504,7 @@ export class Renderer {
     ctx.fillStyle = '#6b6b78';
     ctx.font = `12px ${FONT}`;
     if (!final) ctx.fillText('A / Space でスキップ', w / 2, py + ph - 14);
-    else if (sinceFinal > 0.8) ctx.fillText('A / Space でもう一度', w / 2, py + ph - 14);
+    else if (sinceFinal > 0.8) ctx.fillText('A / Space でステージ選択へ', w / 2, py + ph - 14);
   }
 }
 
@@ -1347,6 +1513,8 @@ export function formatTime(t: number): string {
   const s = t - m * 60;
   return `${m}:${s.toFixed(1).padStart(4, '0')}`;
 }
+
+export type HudButtonId = 'retry' | 'full' | 'menu';
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
   ctx.beginPath();
