@@ -212,7 +212,8 @@ describe('試験ステージ', () => {
     expect(g.phase).toBe('clear');
     const r = g.result!;
     expect(r.steps).toHaveLength(3);
-    expect(r.after.attendance).toBeLessThanOrEqual(r.before.attendance);
+    expect(r.after.credits).toBeLessThanOrEqual(r.before.credits);
+    expect(r.after.gpa).toBeLessThan(r.before.gpa);
     expect(r.stats.requiredTotal).toBe(3);
   });
 
@@ -232,7 +233,7 @@ describe('試験ステージ', () => {
     expect(g.phase).toBe('clear');
   });
 
-  it('穴に落ちるとチェックポイントに戻され、転落 1 回として記録。集めた出席はその場では減らない', () => {
+  it('穴に落ちるとチェックポイントに戻され、転落 1 回として記録。集めた単位はその場では減らない', () => {
     const g = setup(3, 20);
     const coin = g.coins.find((c) => !c.required)!;
     coin.taken = true;
@@ -245,9 +246,9 @@ describe('試験ステージ', () => {
     expect(coin.taken).toBe(true);
   });
 
-  it('出席コインは 40 枚以上、必修は 3 枚', () => {
+  it('単位コインは 40 枚以上、必修は 3 枚', () => {
     const g = new Game(buildTestStage());
-    expect(g.attendanceTotal).toBeGreaterThanOrEqual(40);
+    expect(g.creditsTotal).toBeGreaterThanOrEqual(40);
     expect(g.requiredTotal).toBe(3);
   });
 });

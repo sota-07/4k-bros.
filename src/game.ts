@@ -1,5 +1,5 @@
 // ゲームの中身（物理・当たり判定・状態）。描画や DOM には触らない。
-import { type Penalty, type Report, makeReport } from './grading';
+import { type CareerNote, type Penalty, type Report, makeReport } from './grading';
 import { type ItemKind, type Level, TILE, Tile, isSolidTile, tileAt } from './level';
 
 export interface InputState {
@@ -184,12 +184,14 @@ const FALL_TIME = 0.8;
 
 // リザルト演出の時間配分（秒）
 export const RESULT = {
-  /** 被弾前の成績を見せる時間 */
+  /** ぶっとぶ前の成績を見せる時間 */
   intro: 1.6,
   /** 被弾 1 回ぶんの演出 */
   perHit: 0.7,
-  /** 最後の被弾から最終結果までの間 */
-  outro: 0.5,
+  /** 必修チェックの演出（そろっているとき） */
+  checkOk: 0.9,
+  /** 必修チェックの演出（足りなくて単位が全部ぶっとぶとき） */
+  checkNg: 1.8,
 };
 
 export interface ResultView {
@@ -198,6 +200,10 @@ export interface ResultView {
   applied: number;
   /** 最後に反映してからの時間 */
   sinceApplied: number;
+  /** 必修チェックの演出に入っているか */
+  checking: boolean;
+  /** 必修チェックに入ってからの時間 */
+  sinceCheck: number;
   /** 最終結果を出しているか */
   final: boolean;
   /** 最終結果を出してからの時間 */
@@ -222,6 +228,8 @@ export class Game {
   result: Report | null = null;
   /** リザルトを見終わって、ボタンが押された（ステージ選択へ戻る合図） */
   exitRequested = false;
+  /** 通算の成績と進級のお知らせ（ステージ選択から遊んだときだけ、main が入れる） */
+  career: CareerNote | null = null;
   /** 画面を揺らす残り時間 */
   shake = 0;
   private prev: InputState = emptyInput();
@@ -243,6 +251,7 @@ export class Game {
     this.platforms = [];
     this.result = null;
     this.exitRequested = false;
+    this.career = null;
     for (const e of L.entities) {
       const px = e.x * TILE;
       const py = e.y * TILE;
@@ -254,7 +263,7 @@ export class Game {
           this.checkpoints.push({ x: px + TILE / 2, y: py + TILE, active: false });
           break;
         case 'required':
-        case 'attendance':
+        case 'credit':
           this.coins.push({ required: e.kind === 'required', x: px + TILE / 2, y: py + TILE / 2, taken: false });
           break;
         case 'item': {
@@ -311,10 +320,10 @@ export class Game {
   get falls(): number {
     return this.penalties.filter((x) => x === 'fall').length;
   }
-  get attendanceTaken(): number {
+  get creditsTaken(): number {
     return this.coins.filter((c) => !c.required && c.taken).length;
   }
-  get attendanceTotal(): number {
+  get creditsTotal(): number {
     return this.coins.filter((c) => !c.required).length;
   }
 
@@ -326,13 +335,17 @@ export class Game {
     const hits = report.steps.length;
     const applied = Math.max(0, Math.min(hits, Math.floor((t - RESULT.intro) / RESULT.perHit) + 1));
     const finalAt = this.resultFinalAt();
+    const checkAt = this.resultCheckAt();
     const sinceApplied = applied === 0 ? t : t - (RESULT.intro + (applied - 1) * RESULT.perHit);
-    return { report, applied, sinceApplied, final: t >= finalAt, sinceFinal: t - finalAt };
+    return { report, applied, sinceApplied, checking: t >= checkAt, sinceCheck: t - checkAt, final: t >= finalAt, sinceFinal: t - finalAt };
+  }
+
+  private resultCheckAt(): number {
+    return RESULT.intro + (this.result?.steps.length ?? 0) * RESULT.perHit;
   }
 
   private resultFinalAt(): number {
-    const hits = this.result?.steps.length ?? 0;
-    return hits === 0 ? RESULT.intro : RESULT.intro + (hits - 1) * RESULT.perHit + RESULT.perHit + RESULT.outro;
+    return this.resultCheckAt() + (this.result?.requiredOk === false ? RESULT.checkNg : RESULT.checkOk);
   }
 
   update(dt: number, input: InputState): void {
@@ -673,7 +686,7 @@ export class Game {
           this.burst(c.x, c.y, 14, '#ffe066');
           this.shake = 0.1;
         } else {
-          this.popText(c.x, c.y - 6, '出席', '#fff3b0');
+          this.popText(c.x, c.y - 6, '+1単位', '#fff3b0');
           this.burst(c.x, c.y, 4, '#fff3b0');
         }
       }
@@ -706,7 +719,7 @@ export class Game {
     p.facing = dir === 1 ? -1 : 1;
     this.dropCarried();
     this.shake = 0.25;
-    this.scatterAttendance(p.x + p.w / 2, p.y + p.h / 2, 5);
+    this.scatterCredits(p.x + p.w / 2, p.y + p.h / 2, 5);
     this.popText(p.x + p.w / 2, p.y - 10, e ? `被弾！ ×${this.hits}` : '二度寝…！', '#ff8a8a');
   }
 
@@ -716,13 +729,13 @@ export class Game {
     this.penalties.push('fall');
     this.shake = 0.3;
     this.burst(p.x + p.w / 2, Math.min(p.y + p.h / 2, this.level.height * TILE), 20, '#ffffff');
-    this.scatterAttendance(p.x + p.w / 2, Math.min(p.y, this.level.height * TILE - 20), 8);
+    this.scatterCredits(p.x + p.w / 2, Math.min(p.y, this.level.height * TILE - 20), 8);
     this.dropCarried();
     this.setPhase('fall');
   }
 
-  /** 出席コインが飛び散る演出（実際に減るのはリザルト） */
-  private scatterAttendance(x: number, y: number, n: number): void {
+  /** 単位コインが飛び散る演出（実際に減るのはリザルト） */
+  private scatterCredits(x: number, y: number, n: number): void {
     for (let i = 0; i < n; i++) {
       this.particles.push({
         x, y,
@@ -770,8 +783,8 @@ export class Game {
     const p = this.player;
     p.vx = 0;
     this.result = makeReport({
-      attendance: this.attendanceTaken,
-      attendanceTotal: this.attendanceTotal,
+      credits: this.creditsTaken,
+      creditsTotal: this.creditsTotal,
       required: this.requiredTaken,
       requiredTotal: this.requiredTotal,
       time: this.time,

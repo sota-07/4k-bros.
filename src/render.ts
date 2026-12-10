@@ -1,11 +1,11 @@
 // 描画まわり。ゲームの状態（Game）を読むだけで、書き換えない。
 import { type AlarmPlatform, type Enemy, type Game, type Item, type Player, P } from './game';
-import { GRADING, coinsLost } from './grading';
+import { GRADING, formatGpa, round2 } from './grading';
 import { type ButtonId, BUTTON_LABEL, type Input } from './input';
 import { type DecorKind, TILE, Tile, isSolidTile, tileAt } from './level';
 import type { StageSelect } from './select';
 import { type PlayerPose, type PlayerSprites, bakePlayerSprites } from './sprites';
-import { STAGES, isUnlocked } from './stages';
+import { STAGES, cumulativeGpa, isUnlocked, totalCredits, unlockHint } from './stages';
 
 /** 画面の縦に映る範囲（ワールド px） */
 export const VIEW_H = 216;
@@ -969,7 +969,11 @@ export class Renderer {
     ctx.fillText('単位ぶっとび君', w / 2, titleY);
     ctx.font = `bold 13px ${FONT}`;
     ctx.fillStyle = '#ffffff';
-    ctx.fillText('ステージをえらぶ', w / 2, titleY + 26);
+    const cg = cumulativeGpa(sel.progress);
+    ctx.fillText(
+      cg === null ? 'ステージをえらぶ' : `合計 ${totalCredits(sel.progress)}単位 ・ 通算GPA ${formatGpa(cg)}`,
+      w / 2, titleY + 26,
+    );
 
     // カード
     const left = this.safe.left + 16;
@@ -985,7 +989,7 @@ export class Renderer {
     STAGES.forEach((stage, i) => {
       const selected = i === sel.cursor;
       const unlocked = isUnlocked(stage, sel.progress);
-      const rec = sel.progress[stage.id];
+      const rec = sel.progress.records[stage.id];
       let x = x0 + i * (cardW + gap);
       const lift = selected ? 6 + Math.sin(this.t * 4) * 2 : 0;
       if (selected && sel.shake > 0) x += Math.sin(sel.shake * 60) * 4;
@@ -1013,23 +1017,25 @@ export class Renderer {
         this.drawLock(cx, cy - 12);
         ctx.fillStyle = '#d8d5e6';
         ctx.font = `bold 10px ${FONT}`;
-        const need = STAGES.find((s) => s.id === stage.unlockAfter)?.name ?? '';
-        ctx.fillText(`${need}をクリア`, cx, cy + 22);
+        const hint = unlockHint(stage).replace(/で解放$/, '');
+        ctx.fillText(hint, cx, cy + 22);
         ctx.fillText('で解放', cx, cy + 36);
       } else if (rec) {
-        // いちばん良い成績のハンコ
-        const color = rec.grade === 'F' ? '#7a7a7a' : '#d23a3a';
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.arc(cx, cy - 8, 22, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.fillStyle = color;
+        // いちばん良い成績：GPA と単位
+        ctx.fillStyle = job ? '#d8e2f5' : '#8a8598';
+        ctx.font = `bold 10px ${FONT}`;
+        ctx.fillText('GPA', cx, cy - 26);
+        ctx.fillStyle = job ? '#ffffff' : rec.gpa >= 3 ? '#c0392b' : '#2a2a33';
         ctx.font = `bold 26px ${FONT}`;
-        ctx.fillText(rec.grade, cx, cy - 7);
-        ctx.fillStyle = job ? '#d8e2f5' : '#4a4658';
-        ctx.font = `bold 11px ${FONT}`;
-        ctx.fillText(`ベスト ${rec.total}点`, cx, cy + 30);
+        ctx.fillText(formatGpa(rec.gpa), cx, cy - 6);
+        ctx.font = `bold 12px ${FONT}`;
+        if (rec.requiredOk) {
+          ctx.fillStyle = job ? '#d8e2f5' : '#2f5d8a';
+          ctx.fillText(`${rec.credits}単位`, cx, cy + 22);
+        } else {
+          ctx.fillStyle = '#d42f2f';
+          ctx.fillText('必修不足', cx, cy + 22);
+        }
       } else {
         ctx.fillStyle = job ? '#d8e2f5' : '#8a8598';
         ctx.font = `bold 13px ${FONT}`;
@@ -1093,7 +1099,7 @@ export class Renderer {
     const safeR = this.safe.right;
     const x = 10 + safeL;
     ctx.fillStyle = 'rgba(20,18,32,0.55)';
-    roundRect(ctx, x, 8, 300, 30, 8);
+    roundRect(ctx, x, 8, 316, 30, 8);
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     // 必修
@@ -1109,25 +1115,25 @@ export class Renderer {
     ctx.fillStyle = '#fff';
     ctx.font = `bold 14px ${FONT}`;
     ctx.fillText(`${game.requiredTaken}/${game.requiredTotal}`, x + 30, 23);
-    // 出席
+    // 単位（取った数 / ステージの全部）
     ctx.fillStyle = '#ffe680';
     ctx.fillRect(x + 70, 18, 7, 10);
     ctx.fillStyle = '#fff';
-    ctx.fillText(`${game.attendanceTaken}`, x + 82, 23);
+    ctx.fillText(`${game.creditsTaken}/${game.creditsTotal}`, x + 82, 23);
     // 被弾
     ctx.fillStyle = game.hits > 0 ? '#ff8a8a' : 'rgba(255,255,255,0.5)';
     ctx.font = `bold 12px ${FONT}`;
-    ctx.fillText('被弾', x + 118, 23);
+    ctx.fillText('被弾', x + 132, 23);
     ctx.font = `bold 14px ${FONT}`;
-    ctx.fillText(`×${game.hits}`, x + 146, 23);
+    ctx.fillText(`×${game.hits}`, x + 160, 23);
     if (game.falls > 0) {
       ctx.fillStyle = '#ff8a8a';
       ctx.font = `bold 12px ${FONT}`;
-      ctx.fillText(`転落×${game.falls}`, x + 172, 23);
+      ctx.fillText(`転落×${game.falls}`, x + 186, 23);
     }
     // タイム
     ctx.fillStyle = '#fff';
-    ctx.fillText(formatTime(game.time), x + 236, 23);
+    ctx.fillText(formatTime(game.time), x + 252, 23);
 
     // 右上のボタン
     this.hudButtons = [];
@@ -1282,9 +1288,9 @@ export class Renderer {
       ctx.fillText('転落！', w / 2, h / 2 - 34);
       ctx.font = `bold 18px ${FONT}`;
       ctx.lineWidth = 5;
-      ctx.strokeText(`リザルトで出席 −${GRADING.coinsLostPerFall}枚`, w / 2, h / 2 + 4);
+      ctx.strokeText(`リザルトで −${GRADING.creditsLostPerFall}単位`, w / 2, h / 2 + 4);
       ctx.fillStyle = '#ff9a9a';
-      ctx.fillText(`リザルトで出席 −${GRADING.coinsLostPerFall}枚`, w / 2, h / 2 + 4);
+      ctx.fillText(`リザルトで −${GRADING.creditsLostPerFall}単位`, w / 2, h / 2 + 4);
     } else if (game.phase === 'clear') {
       this.drawResult(game, w, h);
     }
@@ -1296,16 +1302,20 @@ export class Renderer {
     const view = game.resultView();
     if (!view) return;
     const ctx = this.ctx;
-    const { report, applied, sinceApplied, final, sinceFinal } = view;
+    const { report, applied, sinceApplied, checking, sinceCheck, final, sinceFinal } = view;
     const cur = applied === 0 ? report.before : report.steps[applied - 1]!;
     const prev = applied <= 1 ? report.before : report.steps[applied - 2]!;
     const t = game.phaseTime;
-    const fresh = applied > 0 && !final ? sinceApplied : 99;
+    const fresh = applied > 0 && !checking ? sinceApplied : 99;
+    // 必修が足りないと、チェックの途中で単位が全部ぶっとぶ
+    const ngBlown = checking && !report.requiredOk && sinceCheck > 0.5;
+    const credits = ngBlown ? 0 : cur.credits;
+    const hits = report.steps.length;
 
     const k = Math.min(1, t / 0.3);
     ctx.fillStyle = `rgba(16,14,30,${0.6 * k})`;
     ctx.fillRect(0, 0, w, h);
-    const pw = Math.min(540, w - 40);
+    const pw = Math.min(560, w - 40);
     const ph = Math.min(330, h - 20);
     const px = w / 2 - pw / 2;
     const py = h / 2 - ph / 2 + (1 - k) * 30;
@@ -1325,52 +1335,51 @@ export class Renderer {
 
     const s = report.stats;
     const lx = px + 18;
-    const vx = px + 112;
-    const ptx = px + pw * 0.62;
-    const rowH = Math.min(34, (ph - 110) / 5);
-    let ly = py + 32 + rowH * 0.8;
-    const row = (label: string, value: string, pts: number | null, color = '#2a2a33') => {
+    const vx = px + 104;
+    const colR = px + pw * 0.6;
+    const rowH = Math.min(36, (ph - 90) / 4.6);
+    let ly = py + 32 + rowH * 0.85;
+    const label = (text: string, y: number) => {
       ctx.textAlign = 'left';
       ctx.fillStyle = '#6b6b78';
       ctx.font = `13px ${FONT}`;
-      ctx.fillText(label, lx, ly);
-      ctx.fillStyle = color;
-      ctx.font = `bold 15px ${FONT}`;
-      ctx.fillText(value, vx, ly);
-      if (pts !== null) {
-        ctx.textAlign = 'right';
-        ctx.fillText(`${pts}点`, ptx, ly);
-      }
-      ly += rowH;
+      ctx.fillText(text, lx, y);
     };
 
-    // 出席：被弾が反映された直後は赤く光る
-    const attY = ly;
-    const flash = fresh < 0.4;
-    row('出席', `${cur.attendance} / ${s.attendanceTotal} 枚`, cur.attendancePoints, flash ? '#d42f2f' : '#2a2a33');
-    if (flash) {
-      ctx.textAlign = 'left';
-      ctx.fillStyle = `rgba(212,47,47,${1 - fresh / 0.4})`;
-      ctx.font = `bold 14px ${FONT}`;
-      ctx.fillText(`−${prev.attendance - cur.attendance}枚`, vx + 92, attY - fresh * 20);
-    }
-    row('試験', `${formatTime(s.time)}（目標 ${formatTime(s.targetTime)}）`, cur.timePoints);
-    row('必修', `${s.required} / ${s.requiredTotal}`, cur.requiredPoints, s.required < s.requiredTotal ? '#b8641e' : '#2a2a33');
-
-    // 被弾のマーク（反映済みは消える）
-    const hitsY = ly;
-    ctx.textAlign = 'left';
+    // 単位：被弾が反映された直後は赤く光る
+    const credY = ly;
+    const flash = fresh < 0.4 || (ngBlown && sinceCheck < 0.9);
+    label('単位', credY);
+    ctx.fillStyle = flash ? '#d42f2f' : '#2a2a33';
+    ctx.font = `bold 20px ${FONT}`;
+    ctx.fillText(`${credits}`, vx, credY);
+    const cw = ctx.measureText(`${credits}`).width;
+    ctx.font = `bold 13px ${FONT}`;
     ctx.fillStyle = '#6b6b78';
-    ctx.font = `13px ${FONT}`;
-    ctx.fillText('被弾・転落', lx, hitsY);
-    const pens = report.stats.penalties;
-    const hits = report.steps.length;
+    ctx.fillText(` / ${s.creditsTotal} 単位`, vx + cw, credY + 2);
+    if (fresh < 0.6) {
+      ctx.fillStyle = `rgba(212,47,47,${1 - fresh / 0.6})`;
+      ctx.font = `bold 14px ${FONT}`;
+      ctx.fillText(`−${prev.credits - cur.credits}単位`, vx + 110, credY - fresh * 20);
+    }
+    ly += rowH;
+
+    label('タイム', ly);
+    ctx.fillStyle = '#2a2a33';
+    ctx.font = `bold 15px ${FONT}`;
+    ctx.fillText(`${formatTime(s.time)}（目標 ${formatTime(s.targetTime)}）`, vx, ly);
+    ly += rowH;
+
+    // 被弾のマーク（反映済みは薄くなる）
+    const hitsY = ly;
+    label('被弾・転落', hitsY);
+    const pens = s.penalties;
     if (hits === 0) {
       ctx.fillStyle = '#2f8a4f';
       ctx.font = `bold 15px ${FONT}`;
       ctx.fillText('なし！', vx, hitsY);
     } else {
-      const maxIcons = Math.max(4, Math.floor((ptx - vx) / 18));
+      const maxIcons = Math.max(4, Math.floor((colR - vx - 10) / 18));
       const shown = Math.min(hits, maxIcons);
       for (let i = 0; i < shown; i++) {
         const done = i < applied;
@@ -1393,34 +1402,48 @@ export class Renderer {
         ctx.font = `bold 13px ${FONT}`;
         ctx.fillText(`… 計${hits}回`, vx + shown * 18 + 4, hitsY);
       }
-      if (hits <= shown) {
-        ctx.textAlign = 'left';
-        ctx.fillStyle = '#9a9aa8';
-        ctx.font = `11px ${FONT}`;
-        ctx.fillText(`× −${GRADING.coinsLostPerHit}枚　落 −${GRADING.coinsLostPerFall}枚`, vx + shown * 18 + 6, hitsY);
-      }
     }
-    ly += rowH;
-
-    // 合計
-    ctx.fillStyle = '#d9d3c0';
-    ctx.fillRect(lx, ly - rowH / 2 - 2, ptx - lx, 1);
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#6b6b78';
-    ctx.font = `13px ${FONT}`;
-    ctx.fillText('合計', lx, ly + 2);
-    ctx.textAlign = 'right';
-    ctx.fillStyle = flash ? '#d42f2f' : '#2a2a33';
-    ctx.font = `bold 24px ${FONT}`;
-    ctx.fillText(`${cur.total}点`, ptx, ly + 2);
+    ctx.fillStyle = '#9a9aa8';
+    ctx.font = `10px ${FONT}`;
+    ctx.fillText(
+      `× −${GRADING.creditsLostPerHit}単位・GPA−${GRADING.gpaLostPerHit}　落 −${GRADING.creditsLostPerFall}単位・GPA−${GRADING.gpaLostPerFall}`,
+      vx, hitsY + 15,
+    );
+    ly += rowH * 1.25;
 
-    // 被弾 1 回ごとに出席コインが飛んでいく
-    if (applied > 0 && sinceApplied < 0.8 && !(final && sinceFinal > 0.3)) {
-      const n = Math.max(1, Math.min(coinsLost(report.stats.penalties[applied - 1] ?? 'hit'), prev.attendance - cur.attendance));
+    // 必修チェック
+    const reqY = ly;
+    label('必修', reqY);
+    const reqShort = s.required < s.requiredTotal;
+    ctx.fillStyle = reqShort ? '#b8641e' : '#2a2a33';
+    ctx.font = `bold 15px ${FONT}`;
+    ctx.fillText(`${s.required} / ${s.requiredTotal}`, vx, reqY);
+    if (checking) {
+      const a = Math.min(1, sinceCheck / 0.25);
+      const sc = 1 + 0.8 * (1 - a);
+      ctx.save();
+      ctx.translate(vx + 64, reqY);
+      ctx.scale(sc, sc);
+      ctx.globalAlpha = a;
+      ctx.textAlign = 'left';
+      ctx.font = `bold 15px ${FONT}`;
+      ctx.fillStyle = report.requiredOk ? '#2f8a4f' : '#d42f2f';
+      ctx.fillText(report.requiredOk ? '✓ そろった！' : '✗ 足りない！', 0, 0);
+      ctx.restore();
+      ctx.globalAlpha = 1;
+    } else {
+      ctx.fillStyle = '#9a9aa8';
+      ctx.font = `12px ${FONT}`;
+      ctx.fillText('チェック前…', vx + 64, reqY);
+    }
+
+    // 被弾 1 回ごとに単位コインが飛んでいく。必修不足のときは全部
+    const flyCoins = (n: number, since: number, fromY: number) => {
       for (let i = 0; i < n; i++) {
-        const tt = sinceApplied * (1.3 + i * 0.08);
-        const cx = vx + 30 + tt * (260 + i * 60);
-        const cy = attY - tt * (180 - i * 25) + tt * tt * 260;
+        const tt = since * (1.3 + (i % 6) * 0.08);
+        const cx = vx + 20 + tt * (240 + (i % 7) * 50);
+        const cy = fromY - tt * (190 - (i % 5) * 25) + tt * tt * 280;
         ctx.save();
         ctx.translate(cx, cy);
         ctx.rotate(tt * 10 + i);
@@ -1430,62 +1453,88 @@ export class Renderer {
         ctx.fillRect(-4, -6, 8, 12);
         ctx.restore();
       }
+    };
+    if (applied > 0 && sinceApplied < 0.8 && !checking) flyCoins(Math.max(1, prev.credits - cur.credits), sinceApplied, credY);
+    if (ngBlown && sinceCheck < 1.6) flyCoins(Math.min(24, Math.max(1, cur.credits)), sinceCheck - 0.5, credY);
+
+    // 右側：GPA
+    const gx = px + pw * 0.8;
+    const gy = py + 32 + (ph - 32) * 0.3;
+    const gpaIn = Math.min(1, Math.max(0, (t - 0.4) / 0.2));
+    const gpaChanged = fresh < 0.25;
+    ctx.globalAlpha = gpaIn;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#6b6b78';
+    ctx.font = `bold 13px ${FONT}`;
+    ctx.fillText(`${game.level.name}の GPA`, gx, gy - 34);
+    ctx.save();
+    ctx.translate(gx, gy);
+    const sc = gpaIn < 1 ? 1.8 - 0.8 * gpaIn : gpaChanged ? 1.3 - 1.2 * fresh : 1;
+    ctx.scale(sc, sc);
+    ctx.fillStyle = gpaChanged ? '#d42f2f' : cur.gpa >= 3 ? '#c0392b' : cur.gpa >= 2 ? '#2a2a33' : '#6b6b78';
+    ctx.font = `bold 44px ${FONT}`;
+    ctx.fillText(formatGpa(cur.gpa), 0, 2);
+    ctx.restore();
+    if (gpaChanged) {
+      ctx.fillStyle = `rgba(212,47,47,${1 - fresh / 0.4})`;
+      ctx.font = `bold 13px ${FONT}`;
+      ctx.fillText(`−${formatGpa(round2(prev.gpa - cur.gpa))}`, gx + 58, gy - 18 - fresh * 16);
+    }
+    ctx.globalAlpha = 1;
+    if (hits > 0 && applied > 0) {
+      ctx.fillStyle = '#9a9aa8';
+      ctx.font = `11px ${FONT}`;
+      ctx.fillText(`ぶっとぶ前 ${formatGpa(report.before.gpa)}・${report.before.credits}単位`, gx, gy + 30);
     }
 
-    // 評価のハンコ
-    const gx = px + pw * 0.82;
-    const gy = py + 32 + (ph - 32) * 0.4;
-    const stampIn = Math.min(1, Math.max(0, (t - 0.5) / 0.15));
-    const changed = applied > 0 && cur.grade !== prev.grade;
-    let scale = stampIn < 1 ? 2.2 - 1.2 * stampIn : 1;
-    if (changed && sinceApplied < 0.2) scale = 1.6 - 3 * sinceApplied;
-    const failed = final && cur.grade === 'F';
-    // F のときはハンコが吹っ飛んでいく
-    const fly = failed ? Math.min(1.5, Math.max(0, sinceFinal - 0.3)) : 0;
-    if (stampIn > 0) {
-      ctx.save();
-      ctx.translate(gx + fly * 420, gy - fly * 260 + fly * fly * 60);
-      ctx.rotate(-0.15 + fly * 7);
-      ctx.scale(scale, scale);
-      ctx.globalAlpha = stampIn * (1 - fly / 1.5);
-      const col = cur.grade === 'F' ? '#555' : '#d42f2f';
-      ctx.strokeStyle = col;
-      ctx.fillStyle = col;
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.arc(0, 0, 36, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.textAlign = 'center';
-      ctx.font = `bold 46px ${FONT}`;
-      ctx.fillText(cur.grade, 0, 3);
-      ctx.restore();
-      ctx.globalAlpha = 1;
-    }
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#2a2a33';
-    ctx.font = `bold 15px ${FONT}`;
-    ctx.fillText(`GPA ${cur.gp.toFixed(1)}`, gx, gy + 54);
     if (final) {
-      ctx.fillStyle = cur.credits > 0 ? '#d42f2f' : '#555';
-      ctx.font = `bold 14px ${FONT}`;
-      ctx.fillText(cur.credits > 0 ? `${cur.credits}単位 取得！` : '0単位…再履修', gx, gy + 76);
-      if (hits > 0) {
-        ctx.fillStyle = '#6b6b78';
+      // 取得単位と通算成績
+      const fy = gy + 54;
+      ctx.fillStyle = report.after.credits > 0 ? '#2f5d8a' : '#6b6b78';
+      ctx.font = `bold 15px ${FONT}`;
+      ctx.fillText(report.requiredOk ? `${report.after.credits}単位 取得！` : '必修不足…再履修', gx, fy);
+      const c = game.career;
+      if (c) {
+        ctx.fillStyle = '#4a4658';
         ctx.font = `12px ${FONT}`;
-        ctx.fillText(`被弾前は ${report.before.grade}（${report.before.total}点）`, gx, gy + 96);
+        ctx.fillText(`合計 ${c.totalCredits}単位　通算GPA ${c.cumulativeGpa === null ? '-' : formatGpa(c.cumulativeGpa)}`, gx, fy + 22);
+        let msg = '';
+        let col = '#2f8a4f';
+        if (c.event === 'ryunen') {
+          msg = `留年…（あと${c.missing}単位）`;
+          col = '#d42f2f';
+        } else if (c.event === 'graduated') {
+          msg = '卒業！就活が解放';
+          col = '#c0392b';
+        } else if (c.event === 'notGraduated') {
+          msg = `卒業まであと${c.missing}単位`;
+          col = '#b8641e';
+        } else if (c.unlocked.length > 0) {
+          msg = `${c.unlocked.join('・')}へ進級！`;
+        }
+        if (msg) {
+          ctx.fillStyle = col;
+          ctx.font = `bold 15px ${FONT}`;
+          ctx.fillText(msg, gx, fy + 46);
+        }
       }
+    } else if (checking) {
+      ctx.fillStyle = '#6b6b78';
+      ctx.font = `12px ${FONT}`;
+      ctx.fillText('必修チェック中…', gx, gy + 54);
     } else {
       ctx.fillStyle = '#6b6b78';
       ctx.font = `12px ${FONT}`;
-      ctx.fillText(applied === 0 ? (hits > 0 ? '被弾チェック前' : '') : '被弾チェック中…', gx, gy + 76);
+      ctx.fillText(applied === 0 ? (hits > 0 ? '被弾チェック前' : '') : '被弾チェック中…', gx, gy + 54);
     }
 
-    // 単位がぶっとんだ！
-    if (failed && sinceFinal > 0.3) {
-      const a = Math.min(1, (sinceFinal - 0.3) / 0.2);
+    // 単位がぶっとんだ！（必修不足・留年のとき）
+    const blownAt = !report.requiredOk ? sinceCheck - 0.9 : final && game.career?.event === 'ryunen' ? sinceFinal - 0.3 : -1;
+    if (blownAt > 0 && (checking || final)) {
+      const a = Math.min(1, blownAt / 0.2);
       const big = 1 + 0.5 * (1 - a);
       ctx.save();
-      ctx.translate(w / 2, py + ph / 2);
+      ctx.translate(px + pw * 0.38, py + ph * 0.8);
       ctx.rotate(-0.06);
       ctx.scale(big, big);
       ctx.globalAlpha = a;
@@ -1503,9 +1552,10 @@ export class Renderer {
     ctx.textAlign = 'center';
     ctx.fillStyle = '#6b6b78';
     ctx.font = `12px ${FONT}`;
-    if (!final) ctx.fillText('A / Space でスキップ', w / 2, py + ph - 14);
-    else if (sinceFinal > 0.8) ctx.fillText('A / Space でステージ選択へ', w / 2, py + ph - 14);
+    if (!final) ctx.fillText('A / Space でスキップ', w / 2, py + ph - 12);
+    else if (sinceFinal > 0.8) ctx.fillText('A / Space でステージ選択へ', w / 2, py + ph - 12);
   }
+
 }
 
 export function formatTime(t: number): string {
