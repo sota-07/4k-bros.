@@ -1,6 +1,6 @@
 // ステージ選択画面の状態（DOM を使わない）
 import type { InputState } from './game';
-import { type Progress, STAGES, type StageId, isUnlocked } from './stages';
+import { type Progress, STAGES, type StageId, isUnlocked, unlockHint } from './stages';
 
 export class StageSelect {
   cursor = 0;
@@ -48,8 +48,7 @@ export class StageSelect {
     if (!stage) return null;
     this.cursor = i;
     if (!isUnlocked(stage, this.progress)) {
-      const need = STAGES.find((s) => s.id === stage.unlockAfter);
-      this.say(`${need?.name ?? '前のステージ'}をクリアすると解放されます`, '#ffb0b0');
+      this.say(`${unlockHint(stage)}されます`, '#ffb0b0');
       this.shake = 0.35;
       return null;
     }

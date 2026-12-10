@@ -24,7 +24,7 @@ export type EntitySpec =
   | { kind: 'start'; x: number; y: number }
   | { kind: 'checkpoint'; x: number; y: number }
   | { kind: 'required'; x: number; y: number }
-  | { kind: 'attendance'; x: number; y: number }
+  | { kind: 'credit'; x: number; y: number }
   | { kind: 'item'; item: ItemKind; x: number; y: number }
   | { kind: 'suima'; x: number; y: number; minX: number; maxX: number }
   | { kind: 'smaho'; x: number; y: number; minX: number; maxX: number }
@@ -81,8 +81,8 @@ export class LevelBuilder {
     this.entities.push(e);
     return this;
   }
-  attendance(points: [number, number][]): this {
-    for (const [x, y] of points) this.add({ kind: 'attendance', x, y });
+  credits(points: [number, number][]): this {
+    for (const [x, y] of points) this.add({ kind: 'credit', x, y });
     return this;
   }
 }
@@ -99,7 +99,7 @@ export function buildTestStage(): Level {
   b.fill(16, 17, 18, 19);
   b.fill(22, 16, 23, 16, Tile.OneWay).fill(26, 15, 28, 15, Tile.OneWay);
   b.add({ kind: 'start', x: 3, y: 19 });
-  b.attendance([
+  b.credits([
     [7, 18], [8, 17], [9, 16], [13, 16], [14, 15], [17, 15], [22, 14], [27, 13],
     [19, 19], [20, 19], [21, 19], [30, 19], [31, 19], [32, 19],
   ]);
@@ -109,22 +109,22 @@ export function buildTestStage(): Level {
   b.fill(33, 9, 34, 16);
   b.ground(39, 52, 10);
   b.add({ kind: 'required', x: 36, y: 8 });
-  b.attendance([[36, 17], [37, 14], [36, 12]]);
+  b.credits([[36, 17], [37, 14], [36, 12]]);
   b.add({ kind: 'checkpoint', x: 42, y: 9 });
-  b.attendance([[44, 9], [46, 9], [48, 9], [50, 9]]);
+  b.credits([[44, 9], [46, 9], [48, 9], [50, 9]]);
 
   // ── 3. ダッシュで越える谷 ──
   b.ground(53, 60, 15).fill(53, 14, 60, 14, Tile.Spike);
   b.ground(61, 77, 10);
-  b.attendance([[55, 7], [57, 6], [59, 7]]);
+  b.credits([[55, 7], [57, 6], [59, 7]]);
   b.add({ kind: 'checkpoint', x: 65, y: 9 });
-  b.attendance([[63, 9], [67, 9], [69, 9], [71, 9]]);
+  b.credits([[63, 9], [67, 9], [69, 9], [71, 9]]);
 
   // ── 4. つかんで登る高い壁 ──
   b.ground(78, 85, 2);
   b.add({ kind: 'required', x: 82, y: 1 });
-  b.attendance([[79, 1], [85, 1]]);
-  b.attendance([[77, 6], [77, 4]]);
+  b.credits([[79, 1], [85, 1]]);
+  b.credits([[77, 6], [77, 4]]);
 
   // ── 5. 過去問を投げて睡魔を倒す通路 ──
   b.ground(86, 115, 14);
@@ -132,7 +132,7 @@ export function buildTestStage(): Level {
   b.add({ kind: 'checkpoint', x: 88, y: 13 });
   b.add({ kind: 'item', item: 'kakomon', x: 91, y: 13 });
   b.add({ kind: 'suima', x: 103, y: 13, minX: 98, maxX: 107 });
-  b.attendance([[93, 13], [95, 13], [99, 12], [101, 12], [105, 12], [107, 12], [109, 13], [113, 13], [114, 13]]);
+  b.credits([[93, 13], [95, 13], [99, 12], [101, 12], [105, 12], [107, 12], [109, 13], [113, 13], [114, 13]]);
 
   // ── 6. 酒が漂う机の足場 ──
   b.add({ kind: 'checkpoint', x: 111, y: 13 });
@@ -143,12 +143,12 @@ export function buildTestStage(): Level {
   b.add({ kind: 'sake', x: 123, y: 9 });
   b.add({ kind: 'sake', x: 129, y: 11 });
   b.add({ kind: 'required', x: 126, y: 7 });
-  b.attendance([[120, 10], [132, 10]]);
+  b.credits([[120, 10], [132, 10]]);
 
   // ── ゴール ──
   b.ground(136, W - 1, 14);
   b.add({ kind: 'goal', x: 146, y: 13 });
-  b.attendance([[138, 13], [140, 13], [142, 13]]);
+  b.credits([[138, 13], [140, 13], [142, 13]]);
 
   return {
     theme: 'test',

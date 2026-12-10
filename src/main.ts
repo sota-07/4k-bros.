@@ -38,17 +38,25 @@ function backToSelect(): void {
 }
 input.menuMode = !game;
 
-/** ゴールしたら成績を記録して、新しく解放されたステージを知らせる */
+/** ゴールしたら成績を記録して、進級・留年・卒業をリザルトとステージ選択に知らせる */
 function recordIfCleared(): void {
   if (!game || !stageId || recorded || game.phase !== 'clear' || !game.result) return;
   recorded = true;
-  const after = game.result.after;
-  const unlocked = recordClear(select.progress, stageId, { grade: after.grade, total: after.total });
+  const r = game.result;
+  const note = recordClear(select.progress, stageId, { credits: r.after.credits, gpa: r.after.gpa, requiredOk: r.requiredOk });
   saveProgress(select.progress);
-  const first = unlocked[0];
-  if (first) {
-    select.say(`${first.name}ステージが解放された！`, '#ffcf33');
-    stageId = first.id;
+  game.career = note;
+  if (note.event === 'ryunen') {
+    select.say(`留年…あと${note.missing}単位足りなかった。1年からやり直し`, '#ff9a9a');
+    stageId = 'y1';
+  } else if (note.event === 'graduated') {
+    select.say('卒業おめでとう！就活ステージが解放された！', '#ffcf33');
+    stageId = 'job';
+  } else if (note.unlocked.length > 0) {
+    select.say(`${note.unlocked.join('・')}が解放された！`, '#ffcf33');
+    stageId = STAGES.find((s) => s.name === note.unlocked[0])?.id ?? stageId;
+  } else if (!r.requiredOk) {
+    select.say('必修が足りず、もう一度この学年をやり直し', '#ff9a9a');
   }
 }
 
