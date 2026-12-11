@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Game, type InputState, P, emptyInput } from '../src/game';
 import { TILE, buildTestStage } from '../src/level';
-import { spriteRowsAreValid } from '../src/sprites';
+import { lowestFilledRow, spriteRowsAreValid } from '../src/sprites';
 
 const DT = 1 / 60;
 
@@ -24,8 +24,15 @@ function run(g: Game, frames: number, policy: (g: Game, f: number) => Partial<In
 }
 
 describe('ドット絵', () => {
-  it('主人公の全ポーズが 16x24 でそろっている', () => {
+  it('主人公の全ポーズが 19x32 でそろっている', () => {
     expect(spriteRowsAreValid()).toBe(true);
+  });
+
+  it('地面に立つポーズは、どれも足元が同じ行にある（走っても浮かない）', () => {
+    const feet = lowestFilledRow('stand');
+    for (const pose of ['idle2', 'run1', 'run2', 'run3', 'run4', 'carry', 'carryRun'] as const) {
+      expect(lowestFilledRow(pose), pose).toBe(feet);
+    }
   });
 });
 
