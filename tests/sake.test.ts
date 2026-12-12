@@ -48,7 +48,7 @@ function jumpHeight(g: Game): number {
 }
 
 describe('酒', () => {
-  it('触れると自動で取って、8 秒光る', () => {
+  it('触れると自動で取って、しばらく光る', () => {
     const g = setup();
     drinkOne(g);
     expect(g.sakes[0]!.taken).toBe(true);
@@ -71,7 +71,7 @@ describe('酒', () => {
     expect(h1 / TILE).toBeGreaterThan(4.2);
   });
 
-  it('光り終わると 5 秒酔って、足が遅くなり、何もしなくても勝手にふらつく', () => {
+  it('光り終わると酔って、足が遅くなり、何もしなくても勝手にふらつく', () => {
     const g = setup();
     drinkOne(g);
     run(g, Math.ceil(SAKE.buzzTime * 60) + 5, () => ({}));
@@ -80,19 +80,20 @@ describe('酒', () => {
     // 何も押さなくても動く
     const x0 = g.player.x;
     let moved = 0;
-    run(g, 120, () => ({}), (g) => {
+    run(g, 50, () => ({}), (g) => {
       moved = Math.max(moved, Math.abs(g.player.x - x0));
       return false;
     });
-    expect(moved).toBeGreaterThan(8);
-    // 右に走っても遅い（2 秒の平均の速さ）
+    expect(moved).toBeGreaterThan(4);
+    // 右に走っても遅い（酔いが残っている 1 秒の平均の速さ）
+    expect(g.player.drunk).toBeGreaterThan(1);
     const x1 = g.player.x;
-    run(g, 120, () => ({ right: true }));
-    expect((g.player.x - x1) / 2).toBeLessThan(P.run * 0.7);
+    run(g, 60, () => ({ right: true }));
+    expect(g.player.x - x1).toBeLessThan(P.run * 0.75);
   });
 
   it('酔いがさめたときの抽選に外れると、その場で吐いて動けなくなり、転落と同じだけぶっとぶ', () => {
-    const g = setup(() => 0.1); // 0.1 < 1/3 なので外れ
+    const g = setup(() => 0.1); // 0.1 < 2/3 なので外れ
     drinkOne(g);
     run(g, Math.ceil((SAKE.buzzTime + SAKE.drunkTime) * 60) + 5, () => ({}), (g) => g.vomits > 0);
     expect(g.vomits).toBe(1);
@@ -106,8 +107,8 @@ describe('酒', () => {
     expect(GRADING.gpaLostPerVomit).toBe(GRADING.gpaLostPerFall);
   });
 
-  it('抽選に当たれば（2/3）吐かずにおわる', () => {
-    const g = setup(() => 0.5);
+  it('抽選に当たれば（1/3）吐かずにおわる', () => {
+    const g = setup(() => 0.9);
     drinkOne(g);
     run(g, Math.ceil((SAKE.buzzTime + SAKE.drunkTime + 2) * 60), () => ({}));
     expect(g.vomits).toBe(0);
@@ -115,18 +116,18 @@ describe('酒', () => {
   });
 
   it('光っているあいだにもう 1 本飲むと、光り直すが吐く確率は 2 倍になる', () => {
-    const g = setup(() => 0.5); // 1 本なら吐かない値
+    const g = setup(() => 0.8); // 1 本なら吐かない値
     run(g, 60, () => ({ right: true }), (g) => g.player.buzz > 0);
-    // 3 秒後に上の 2 本目を取る
-    run(g, 180, () => ({}));
-    expect(g.player.buzz).toBeLessThan(SAKE.buzzTime - 2.5);
+    // 2 秒後に上の 2 本目を取る
+    run(g, 120, () => ({}));
+    expect(g.player.buzz).toBeLessThan(SAKE.buzzTime - 1.5);
     const p = g.player;
     p.x = g.sakes[1]!.x - p.w / 2;
     p.y = g.sakes[1]!.y - p.h / 2;
     g.update(DT, { left: false, right: false, up: false, down: false, jump: false, dash: false, grab: false });
     expect(g.sakes[1]!.taken).toBe(true);
     expect(g.player.buzz).toBeGreaterThan(SAKE.buzzTime - 0.1);
-    expect(g.player.vomitChance).toBeCloseTo((1 / 3) * 2, 5);
+    expect(g.player.vomitChance).toBeCloseTo(Math.min(1, SAKE.vomitChance * 2), 5);
     run(g, Math.ceil((SAKE.buzzTime + SAKE.drunkTime + 2) * 60), () => ({}), (g) => g.vomits > 0);
     expect(g.vomits).toBe(1);
   });

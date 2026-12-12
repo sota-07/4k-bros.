@@ -115,8 +115,8 @@ export class Renderer {
     const ctx = this.ctx;
     const th = Math.min(w, h) * 0.1;
     if (p.buzz > 0) {
-      // 残り 2 秒は点滅して、もうすぐ切れると知らせる
-      const a = p.buzz < 2 ? (Math.sin(this.t * 16) > 0 ? 0.9 : 0.3) : 0.75 + 0.15 * Math.sin(this.t * 5);
+      // 残り 1 秒は点滅して、もうすぐ切れると知らせる
+      const a = p.buzz < 1 ? (Math.sin(this.t * 16) > 0 ? 0.9 : 0.3) : 0.75 + 0.15 * Math.sin(this.t * 5);
       const per = 2 * (w + h);
       const segLen = 24;
       // 周りを一周する位置 u ごとに色を変えて、色が流れるように
