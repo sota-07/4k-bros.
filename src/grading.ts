@@ -1,7 +1,7 @@
 // 成績の計算。数値はここを変えれば調整できる。画面や DOM には触らない（テストしやすいように）。
 // ・ステージ中の小さいコインは「単位」（1 枚 1 単位）
 // ・その年の GPA はクリアタイムで決まる（目標タイムで 2.5）
-// ・リザルトで、被弾・転落の回数だけ単位と GPA がぶっとぶ
+// ・リザルトで、被弾・転落・吐いた回数だけ単位と GPA がぶっとぶ
 // ・最後に必修チェック。必修が足りなければ、その年の単位は全部ぶっとぶ
 
 export const GRADING = {
@@ -15,6 +15,9 @@ export const GRADING = {
   creditsLostPerFall: 4,
   gpaLostPerHit: 0.1,
   gpaLostPerFall: 0.2,
+  /** 酒で吐いた（転落と同じ重さ） */
+  creditsLostPerVomit: 4,
+  gpaLostPerVomit: 0.2,
 } as const;
 
 /** 進級・卒業の条件 */
@@ -25,14 +28,14 @@ export const PROMOTION = {
   graduateCredits: 124,
 } as const;
 
-export type Penalty = 'hit' | 'fall';
+export type Penalty = 'hit' | 'fall' | 'vomit';
 
 export function creditsLost(p: Penalty): number {
-  return p === 'fall' ? GRADING.creditsLostPerFall : GRADING.creditsLostPerHit;
+  return p === 'fall' ? GRADING.creditsLostPerFall : p === 'vomit' ? GRADING.creditsLostPerVomit : GRADING.creditsLostPerHit;
 }
 
 export function gpaLost(p: Penalty): number {
-  return p === 'fall' ? GRADING.gpaLostPerFall : GRADING.gpaLostPerHit;
+  return p === 'fall' ? GRADING.gpaLostPerFall : p === 'vomit' ? GRADING.gpaLostPerVomit : GRADING.gpaLostPerHit;
 }
 
 export interface StageStats {

@@ -28,6 +28,7 @@ export type EntitySpec =
   | { kind: 'item'; item: ItemKind; x: number; y: number }
   | { kind: 'suima'; x: number; y: number; minX: number; maxX: number }
   | { kind: 'smaho'; x: number; y: number; minX: number; maxX: number }
+  /** 酒（触れると取る。光る → 酔う → 吐くかの抽選） */
   | { kind: 'sake'; x: number; y: number }
   /** 寝坊の足場：乗ると目覚ましが鳴って、少しすると消える（w マス幅） */
   | { kind: 'alarm'; x: number; y: number; w: number }
@@ -134,14 +135,12 @@ export function buildTestStage(): Level {
   b.add({ kind: 'suima', x: 103, y: 13, minX: 98, maxX: 107 });
   b.credits([[93, 13], [95, 13], [99, 12], [101, 12], [105, 12], [107, 12], [109, 13], [113, 13], [114, 13]]);
 
-  // ── 6. 酒が漂う机の足場 ──
+  // ── 6. 机の足場 ──
   b.add({ kind: 'checkpoint', x: 111, y: 13 });
   b.ground(116, 135, 18).fill(116, 17, 135, 17, Tile.Spike);
   b.fill(119, 12, 121, 12, Tile.OneWay);
   b.fill(125, 10, 127, 10, Tile.OneWay);
   b.fill(131, 12, 133, 12, Tile.OneWay);
-  b.add({ kind: 'sake', x: 123, y: 9 });
-  b.add({ kind: 'sake', x: 129, y: 11 });
   b.add({ kind: 'required', x: 126, y: 7 });
   b.credits([[120, 10], [132, 10]]);
 

@@ -5,9 +5,13 @@ import { type Level, TILE } from '../src/level';
 export const DT = 1 / 60;
 export const G = 18;
 
-/** タイル (tx, 地面の行) に主人公を置いて、すぐ遊べる状態にする */
-export function setupAt(build: () => Level, tx: number, groundTy = G): Game {
-  const g = new Game(build());
+/**
+ * タイル (tx, 地面の行) に主人公を置いて、すぐ遊べる状態にする。
+ * 地形を確かめるテストでは、酒は取らないように最初から片づけておく（keepSake で残す）
+ */
+export function setupAt(build: () => Level, tx: number, groundTy = G, opts: { keepSake?: boolean; rng?: () => number } = {}): Game {
+  const g = new Game(build(), opts.rng);
+  if (!opts.keepSake) for (const s of g.sakes) s.taken = true;
   g.phase = 'play';
   const p = g.player;
   p.x = tx * TILE + (TILE - P.w) / 2;

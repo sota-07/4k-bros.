@@ -1,10 +1,10 @@
 // 描画まわり。ゲームの状態（Game）を読むだけで、書き換えない。
-import { type AlarmPlatform, type Enemy, type Game, type Item, type Player, P } from './game';
+import { type AlarmPlatform, type Enemy, type Game, type Item, type Player, P, SAKE } from './game';
 import { GRADING, formatGpa, round2 } from './grading';
 import { type ButtonId, BUTTON_LABEL, type Input } from './input';
 import { type DecorKind, TILE, Tile, isSolidTile, tileAt } from './level';
 import type { StageSelect } from './select';
-import { PLAYER_ROWS, PLAYER_SPRITE_W, type PlayerPose, type PlayerSprites, bakePlayerSprites } from './sprites';
+import { PLAYER_ROWS, PLAYER_SPRITE_W, type PlayerPose, type PlayerSprites, VOMIT_MOUTH, bakePlayerSprites } from './sprites';
 import { STAGES, cumulativeGpa, isUnlocked, totalCredits, unlockHint } from './stages';
 
 /** 画面の縦に映る範囲（ワールド px） */
@@ -19,6 +19,8 @@ const FONT = '"Hiragino Kaku Gothic ProN","Hiragino Sans","Noto Sans JP","Yu Got
 
 export class Renderer {
   private sprites: PlayerSprites;
+  /** 虹色の縁取りを作るための作業用 canvas */
+  private tintCanvas = document.createElement('canvas');
   private tileCache = new Map<string, HTMLCanvasElement>();
   private cam = { x: 0, y: 0, ready: false };
   private t = 0;
@@ -73,6 +75,7 @@ export class Renderer {
     this.drawCheckpoints(game);
     this.drawGoal(game);
     this.drawCoins(game);
+    this.drawSakes(game);
     for (const e of game.enemies) this.drawEnemy(e);
     if (game.phase === 'play' && game.player.pulledBy) this.drawPull(game.player, game.player.pulledBy);
     if (game.phase !== 'fall') this.drawPlayer(game.player);
@@ -97,11 +100,69 @@ export class Renderer {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     const w = cw / this.dpr;
     const h = ch / this.dpr;
+    this.drawSakeScreen(game, w, h);
     this.drawHud(game, w);
     if (input.touchMode) this.drawPad(input);
     else this.drawKeyHelp(w, h);
     this.drawOverlay(game, w, h);
     ctx.restore();
+  }
+
+  /** 酒の画面効果：光っているあいだは画面の端が虹色に光り、酔っているあいだは端がぐにゃぐにゃ */
+  private drawSakeScreen(game: Game, w: number, h: number): void {
+    const p = game.player;
+    if (game.phase !== 'play') return;
+    const ctx = this.ctx;
+    const th = Math.min(w, h) * 0.1;
+    if (p.buzz > 0) {
+      // 残り 1 秒は点滅して、もうすぐ切れると知らせる
+      const a = p.buzz < 1 ? (Math.sin(this.t * 16) > 0 ? 0.9 : 0.3) : 0.75 + 0.15 * Math.sin(this.t * 5);
+      const per = 2 * (w + h);
+      const segLen = 24;
+      // 周りを一周する位置 u ごとに色を変えて、色が流れるように
+      const color = (u: number, al: number) => `hsla(${(((u / per) * 720 - this.t * 240) % 360 + 360) % 360}, 100%, 60%, ${al})`;
+      const strip = (u: number, x: number, y: number, rw: number, rh: number, x0: number, y0: number, x1: number, y1: number) => {
+        const g = ctx.createLinearGradient(x0, y0, x1, y1);
+        g.addColorStop(0, color(u, a));
+        g.addColorStop(1, color(u, 0));
+        ctx.fillStyle = g;
+        ctx.fillRect(x, y, rw, rh);
+      };
+      for (let x = 0; x < w; x += segLen) {
+        strip(x, x, 0, segLen + 1, th, 0, 0, 0, th); // 上
+        strip(2 * w + h - x, x, h - th, segLen + 1, th, 0, h, 0, h - th); // 下
+      }
+      for (let y = 0; y < h; y += segLen) {
+        strip(w + y, w - th, y, th, segLen + 1, w, 0, w - th, 0); // 右
+        strip(per - y, 0, y, th, segLen + 1, 0, 0, th, 0); // 左
+      }
+    } else if (p.drunk > 0) {
+      // 酔い：端からにじむ、波打つ色のふち（2 枚を重ねて、ずれながら動かす）
+      const layers: [string, number, number][] = [
+        ['rgba(120, 60, 170, 0.38)', 1.0, 0],
+        ['rgba(90, 170, 100, 0.26)', 1.6, 2.1],
+      ];
+      for (const [color, speed, phase] of layers) {
+        ctx.fillStyle = color;
+        const wave = (u: number) => th * (0.7 + 0.35 * Math.sin(u * 0.045 + this.t * 2.3 * speed + phase) + 0.2 * Math.sin(u * 0.11 - this.t * 3.7 * speed));
+        ctx.beginPath();
+        // 外周（時計回り）
+        ctx.moveTo(0, 0);
+        ctx.lineTo(w, 0);
+        ctx.lineTo(w, h);
+        ctx.lineTo(0, h);
+        ctx.closePath();
+        // 内側の波線（反時計回り）
+        const step = 8;
+        ctx.moveTo(wave(0), wave(0));
+        for (let y = 0; y <= h; y += step) ctx.lineTo(wave(y + 1000), y);
+        for (let x = 0; x <= w; x += step) ctx.lineTo(x, h - wave(x + 2000));
+        for (let y = h; y >= 0; y -= step) ctx.lineTo(w - wave(y + 3000), y);
+        for (let x = w; x >= 0; x -= step) ctx.lineTo(x, wave(x));
+        ctx.closePath();
+        ctx.fill('evenodd');
+      }
+    }
   }
 
   private updateCamera(game: Game, dt: number): void {
@@ -772,14 +833,30 @@ export class Renderer {
       ctx.fillStyle = `rgba(230,225,255,${1 - z})`;
       ctx.font = `bold ${6 + z * 4}px ${FONT}`;
       ctx.fillText('Z', x + 12 + z * 6, top - 2 - z * 12);
-    } else if (e.kind === 'smaho') {
-      this.drawSmaho(e, x, y);
     } else {
-      // 酒：ふらふら漂う徳利
-      const sway = Math.sin(e.t * 2.6) * 0.25;
+      this.drawSmaho(e, x, y);
+    }
+  }
+
+  /** 酒：ふわふわ浮かぶ徳利。まわりに虹色のきらきら */
+  private drawSakes(game: Game): void {
+    const ctx = this.ctx;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const sk of game.sakes) {
+      if (sk.taken) continue;
+      const x = Math.round(sk.x);
+      const y = Math.round(sk.y - 3 + Math.sin(this.t * 2.5 + sk.x * 0.1) * 2);
+      // きらきら
+      for (let i = 0; i < 3; i++) {
+        const a = this.t * 2 + (i * Math.PI * 2) / 3;
+        ctx.fillStyle = `hsl(${(this.t * 200 + i * 120) % 360}, 100%, 70%)`;
+        ctx.fillRect(Math.round(x + Math.cos(a) * 11) - 1, Math.round(y + Math.sin(a) * 9) - 1, 2, 2);
+      }
       ctx.save();
-      ctx.translate(x, y - e.h / 2);
-      ctx.rotate(sway);
+      ctx.translate(x, y);
+      ctx.rotate(Math.sin(this.t * 2.6 + sk.x) * 0.15);
+      ctx.scale(0.75, 0.75);
       ctx.fillStyle = '#2a2230';
       roundRect(ctx, -9, -8, 18, 21, 7);
       ctx.fillRect(-4, -14, 8, 7);
@@ -792,11 +869,6 @@ export class Renderer {
       ctx.font = `bold 10px ${FONT}`;
       ctx.fillText('酒', 0, 5);
       ctx.restore();
-      // 赤い顔のほてり
-      ctx.fillStyle = 'rgba(255,120,140,0.5)';
-      ctx.beginPath();
-      ctx.arc(x, y - e.h / 2, 13 + Math.sin(e.t * 3) * 1.5, 0, Math.PI * 2);
-      ctx.fill();
     }
   }
 
@@ -873,10 +945,64 @@ export class Renderer {
     ctx.fillText('ショート動画', x, hy - 6);
   }
 
+  /** 白一色の形（縁取り込み）を虹色に塗って描く。いまの座標変換のまま描く */
+  private drawRainbowEdge(mask: HTMLCanvasElement, x: number, y: number): void {
+    const c = this.tintCanvas;
+    if (c.width !== mask.width || c.height !== mask.height) {
+      c.width = mask.width;
+      c.height = mask.height;
+    }
+    const t = c.getContext('2d')!;
+    t.globalCompositeOperation = 'source-over';
+    t.clearRect(0, 0, c.width, c.height);
+    t.drawImage(mask, 0, 0);
+    t.globalCompositeOperation = 'source-in';
+    const g = t.createLinearGradient(0, 0, 0, c.height);
+    const h0 = (this.t * 360) % 360;
+    for (let i = 0; i <= 6; i++) g.addColorStop(i / 6, `hsl(${(h0 + i * 60) % 360}, 100%, 62%)`);
+    t.fillStyle = g;
+    t.fillRect(0, 0, c.width, c.height);
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.shadowColor = `hsl(${(h0 + 180) % 360}, 100%, 65%)`;
+    ctx.shadowBlur = 4 * this.scale;
+    ctx.drawImage(c, x, y);
+    ctx.restore();
+  }
+
+  /** 吐いている：口から足元へ虹色のものが流れ落ちて、足元にたまる */
+  private drawVomit(p: Player, dx: number, dy: number): void {
+    const ctx = this.ctx;
+    const k = 1 - p.vomiting / SAKE.vomitTime;
+    const mx = dx + p.facing * (VOMIT_MOUTH.x - Math.floor(PLAYER_SPRITE_W / 2));
+    const my = dy + VOMIT_MOUTH.y;
+    const floor = Math.round(p.y + p.h);
+    // 口から前へ飛び出して、体の前を落ちていく
+    const reach = 10;
+    const n = Math.max(0, Math.floor((floor - my) / 2));
+    let lastX = mx;
+    for (let i = 0; i < n; i++) {
+      const yy = my + i * 2;
+      const xx = mx + p.facing * Math.min(reach, i * 1.6) + Math.sin(this.t * 22 + i * 0.9) * 0.7;
+      lastX = xx;
+      ctx.fillStyle = `hsl(${((i * 28 - this.t * 700) % 360) + 360}, 100%, 62%)`;
+      ctx.fillRect(Math.round(xx) - 1, yy, 3, 2);
+    }
+    // 足元の水たまり（だんだん広がる）
+    const pw = Math.round(6 + k * 14);
+    const px = Math.round(lastX - pw / 2);
+    const cols = ['#ff5a5a', '#ffb347', '#ffe066', '#7dff9a', '#6ec8ff', '#b58cff'];
+    for (let i = 0; i < cols.length; i++) {
+      ctx.fillStyle = cols[(i + Math.floor(this.t * 10)) % cols.length]!;
+      ctx.fillRect(px + Math.round((i * pw) / cols.length), floor - 2, Math.ceil(pw / cols.length), 2);
+    }
+  }
+
   private drawPlayer(p: Player): void {
     const ctx = this.ctx;
     let pose: PlayerPose;
-    if (p.climbing) pose = 'climb';
+    if (p.vomiting > 0) pose = 'vomit';
+    else if (p.climbing) pose = 'climb';
     else if (p.carrying) pose = p.onGround && p.runTime > 0 && Math.floor(p.runTime * 10) % 2 === 0 ? 'carryRun' : 'carry';
     else if (!p.onGround) pose = p.vy < 0 ? 'jump' : 'fall';
     else if (p.runTime > 0) pose = RUN_CYCLE[Math.floor(p.runTime * 12) % RUN_CYCLE.length]!;
@@ -885,18 +1011,48 @@ export class Renderer {
     const img = p.canDash ? set.normal : set.tired;
     // スタミナが少ないと点滅
     if (p.climbing && p.stamina < P.stamina * 0.3 && Math.floor(this.t * 12) % 2 === 0) ctx.globalAlpha = 0.55;
-    // 被弾後の無敵中は点滅
-    if (p.invuln > 0 && Math.floor(this.t * 16) % 2 === 0) ctx.globalAlpha = 0.3;
+    // 被弾後の無敵中は点滅（吐いているあいだは点滅させない）
+    if (p.invuln > 0 && p.vomiting <= 0 && Math.floor(this.t * 16) % 2 === 0) ctx.globalAlpha = 0.3;
     const dx = Math.round(p.x + p.w / 2);
     // ふとんの上では少し沈む
     // 絵の足元（いちばん下の行）を当たり判定の足元にそろえる
     const dy = Math.round(p.y + p.h - PLAYER_ROWS + (p.onFuton ? 4 : 0));
     ctx.save();
     ctx.translate(dx, dy);
+    if (p.drunk > 0 && p.vomiting <= 0) {
+      // 酔っている：足元を中心に、左右にゆらゆら傾く
+      ctx.translate(0, PLAYER_ROWS);
+      ctx.rotate(Math.sin(this.t * 3.1) * 0.12);
+      ctx.translate(0, -PLAYER_ROWS);
+    }
     if (p.facing < 0) ctx.scale(-1, 1);
-    ctx.drawImage(img, -Math.floor(PLAYER_SPRITE_W / 2), 0);
+    const ox = -Math.floor(PLAYER_SPRITE_W / 2);
+    if (p.buzz > 0) {
+      // 酒で光っている：縁取りを虹色にして、まわりもぼんやり光らせる
+      this.drawRainbowEdge(set.mask, ox, 0);
+      ctx.drawImage(p.canDash ? set.bareNormal : set.bareTired, ox, 0);
+    } else {
+      ctx.drawImage(img, ox, 0);
+    }
     ctx.restore();
     ctx.globalAlpha = 1;
+    if (p.vomiting > 0) this.drawVomit(p, dx, dy);
+    if (p.drunk > 0 && p.vomiting <= 0) {
+      // ときどき「ヒック」
+      const ph = this.t % 1.7;
+      if (ph < 0.7) {
+        ctx.globalAlpha = 1 - ph / 0.7;
+        ctx.fillStyle = '#ffd0e0';
+        ctx.strokeStyle = '#1a1626';
+        ctx.lineWidth = 2;
+        ctx.font = `bold 7px ${FONT}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.strokeText('ヒック', dx + 9, dy - ph * 8);
+        ctx.fillText('ヒック', dx + 9, dy - ph * 8);
+        ctx.globalAlpha = 1;
+      }
+    }
     // 二度寝ゲージ（たまると被弾）
     if (p.futonTime > 0.05) {
       const k = Math.min(1, p.futonTime / P.futonHitTime);
@@ -1139,10 +1295,11 @@ export class Renderer {
     ctx.fillText('被弾', x + 132, 23);
     ctx.font = `bold 14px ${FONT}`;
     ctx.fillText(`×${game.hits}`, x + 160, 23);
-    if (game.falls > 0) {
+    const extra = [game.falls > 0 ? `転落×${game.falls}` : '', game.vomits > 0 ? `吐×${game.vomits}` : ''].filter(Boolean).join(' ');
+    if (extra) {
       ctx.fillStyle = '#ff8a8a';
-      ctx.font = `bold 12px ${FONT}`;
-      ctx.fillText(`転落×${game.falls}`, x + 186, 23);
+      ctx.font = `bold ${game.falls > 0 && game.vomits > 0 ? 9 : 12}px ${FONT}`;
+      ctx.fillText(extra, x + 186, 23);
     }
     // タイム
     ctx.fillStyle = '#fff';
@@ -1397,16 +1554,24 @@ export class Renderer {
       for (let i = 0; i < shown; i++) {
         const done = i < applied;
         const cx = vx + 7 + i * 18;
-        const isFall = pens[i] === 'fall';
+        const kind = pens[i];
+        const big = kind !== 'hit';
         ctx.globalAlpha = done ? 0.25 : 1;
-        ctx.fillStyle = isFall ? '#5a2a8a' : '#d42f2f';
+        if (kind === 'vomit') {
+          // 吐いた：虹色の丸
+          const g = ctx.createLinearGradient(cx - 8, hitsY - 8, cx + 8, hitsY + 8);
+          ['#ff5a5a', '#ffb347', '#e0c020', '#3fbf6a', '#3a9be0', '#9a6ae0'].forEach((c, k) => g.addColorStop(k / 5, c));
+          ctx.fillStyle = g;
+        } else {
+          ctx.fillStyle = kind === 'fall' ? '#5a2a8a' : '#d42f2f';
+        }
         ctx.beginPath();
-        ctx.arc(cx, hitsY, isFall ? 8 : 7, 0, Math.PI * 2);
+        ctx.arc(cx, hitsY, big ? 8 : 7, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = '#fff';
-        ctx.font = `bold ${isFall ? 9 : 10}px ${FONT}`;
+        ctx.font = `bold ${big ? 9 : 10}px ${FONT}`;
         ctx.textAlign = 'center';
-        ctx.fillText(isFall ? '落' : '×', cx, hitsY + 0.5);
+        ctx.fillText(kind === 'fall' ? '落' : kind === 'vomit' ? '吐' : '×', cx, hitsY + 0.5);
         ctx.globalAlpha = 1;
       }
       if (hits > shown) {
@@ -1420,7 +1585,9 @@ export class Renderer {
     ctx.fillStyle = '#9a9aa8';
     ctx.font = `10px ${FONT}`;
     ctx.fillText(
-      `× −${GRADING.creditsLostPerHit}単位・GPA−${GRADING.gpaLostPerHit}　落 −${GRADING.creditsLostPerFall}単位・GPA−${GRADING.gpaLostPerFall}`,
+      GRADING.creditsLostPerVomit === GRADING.creditsLostPerFall && GRADING.gpaLostPerVomit === GRADING.gpaLostPerFall
+        ? `× −${GRADING.creditsLostPerHit}単位・GPA−${GRADING.gpaLostPerHit}　落・吐 −${GRADING.creditsLostPerFall}単位・GPA−${GRADING.gpaLostPerFall}`
+        : `× −${GRADING.creditsLostPerHit}・GPA−${GRADING.gpaLostPerHit}　落 −${GRADING.creditsLostPerFall}・GPA−${GRADING.gpaLostPerFall}　吐 −${GRADING.creditsLostPerVomit}・GPA−${GRADING.gpaLostPerVomit}`,
       vx, hitsY + 15,
     );
     ly += rowH * 1.25;
