@@ -238,10 +238,46 @@ const UPPER_CARRY = [
   '.......jjjjj.......',
 ];
 
+/** 酒で吐いているとき（下を向いて前かがみ） */
+const VOMIT = [
+  '...................',
+  '...................',
+  '...................',
+  '...................',
+  '.......hhhhh.......',
+  '......hhhHhhh......',
+  '.....hhhhHhhhh.....',
+  '.....hhhhhhhhh.....',
+  '.....hhhSsShhh.....',
+  '......hSsssSh......',
+  '.......sssss.......',
+  '....wwwjjjjjwww....',
+  '...wjjjjJjjjjjjw...',
+  '...wj.jjJjjjj.jw...',
+  '...wj.jjjjjjj.jw...',
+  '...wj..jjjjj..jw...',
+  '...wj..jjjjj..jw...',
+  '...wj..jjjjj..jw...',
+  '...wj.jjjjjjj.jw...',
+  '...wj.wjjjjjw.jw...',
+  '...ss.wjj.jjw.ss...',
+  '.....wjj...jjw.....',
+  '.....wjj...jjw.....',
+  '.....wjj...jjw.....',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '.....wwww.wwww.....',
+  '...................',
+];
+
 export type PlayerPose =
   | 'stand' | 'idle2'
   | 'run1' | 'run2' | 'run3' | 'run4'
-  | 'jump' | 'fall' | 'climb' | 'carry' | 'carryRun';
+  | 'jump' | 'fall' | 'climb' | 'carry' | 'carryRun' | 'vomit';
 
 /** 足のいちばん下を、立ちと同じ行（下から 2 行目）にそろえる。走りの脚を開いたコマは元の絵だと浮いているため */
 function onGround(rows: string[]): string[] {
@@ -270,13 +306,17 @@ const POSES: Record<PlayerPose, string[]> = {
   climb: [...HEAD, ...BODY_CLIMB],
   carry: [...UPPER_CARRY, ...STAND.slice(20)],
   carryRun: onGround([...UPPER_CARRY, ...BODY_RUN1.slice(10)]),
+  vomit: VOMIT,
 };
+
+/** 吐いているポーズで、口のあたりの位置（絵の左上からのドット。縁取りの 1px を含む） */
+export const VOMIT_MOUTH = { x: 9 + 1, y: 10 + 1 };
 
 export const PLAYER_SPRITE_W = PLAYER_COLS + 2;
 export const PLAYER_SPRITE_H = PLAYER_ROWS + 2;
 
-/** 文字の並びから、外側に 1px の縁取りを付けた canvas を作る */
-export function bakeSprite(rows: string[], palette: Record<string, string>, outline = '#121018'): HTMLCanvasElement {
+/** 文字の並びから、外側に 1px の縁取りを付けた canvas を作る（outline を null にすると縁取りなし。大きさは同じ） */
+export function bakeSprite(rows: string[], palette: Record<string, string>, outline: string | null = '#121018'): HTMLCanvasElement {
   const h = rows.length;
   const w = Math.max(...rows.map((r) => r.length));
   const c = document.createElement('canvas');
@@ -287,8 +327,8 @@ export function bakeSprite(rows: string[], palette: Record<string, string>, outl
     const ch = rows[y]?.[x];
     return ch !== undefined && ch !== '.';
   };
-  ctx.fillStyle = outline;
-  for (let y = -1; y <= h; y++)
+  if (outline) ctx.fillStyle = outline;
+  for (let y = -1; y <= h && outline; y++)
     for (let x = -1; x <= w; x++) {
       if (filled(x, y)) continue;
       if (filled(x - 1, y) || filled(x + 1, y) || filled(x, y - 1) || filled(x, y + 1)) ctx.fillRect(x + 1, y + 1, 1, 1);
@@ -303,13 +343,32 @@ export function bakeSprite(rows: string[], palette: Record<string, string>, outl
   return c;
 }
 
-export type PlayerSprites = Record<PlayerPose, { normal: HTMLCanvasElement; tired: HTMLCanvasElement }>;
+export interface PlayerSpriteSet {
+  normal: HTMLCanvasElement;
+  /** ダッシュ使用後（白ラインが灰色） */
+  tired: HTMLCanvasElement;
+  /** 縁取りなし（酒で光っているときは、縁を虹色にして下に敷く） */
+  bareNormal: HTMLCanvasElement;
+  bareTired: HTMLCanvasElement;
+  /** 縁取りまで含めた形（白一色）。虹色の縁に使う */
+  mask: HTMLCanvasElement;
+}
+
+export type PlayerSprites = Record<PlayerPose, PlayerSpriteSet>;
 
 export function bakePlayerSprites(): PlayerSprites {
   const tiredPalette = { ...PALETTE, w: '#7d8090' };
+  const white = Object.fromEntries(Object.keys(PALETTE).map((k) => [k, '#ffffff']));
   const out = {} as PlayerSprites;
   for (const pose of Object.keys(POSES) as PlayerPose[]) {
-    out[pose] = { normal: bakeSprite(POSES[pose], PALETTE), tired: bakeSprite(POSES[pose], tiredPalette) };
+    const rows = POSES[pose];
+    out[pose] = {
+      normal: bakeSprite(rows, PALETTE),
+      tired: bakeSprite(rows, tiredPalette),
+      bareNormal: bakeSprite(rows, PALETTE, null),
+      bareTired: bakeSprite(rows, tiredPalette, null),
+      mask: bakeSprite(rows, white, '#ffffff'),
+    };
   }
   return out;
 }

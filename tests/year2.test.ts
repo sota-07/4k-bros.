@@ -122,37 +122,27 @@ describe('2年ステージ（仮）', () => {
     expect(g.player.x).toBeGreaterThan(173 * TILE);
   });
 
-  it('最後の睡魔と酒をかわしてゴールできる', () => {
+  it('最後の睡魔をかわしてゴールできる', () => {
     let cleared = false;
     for (let d = 20; d <= 60 && !cleared; d += 5) {
-      for (let wait = 0; wait <= 3 && !cleared; wait += 0.25) {
-        const g = setup(173);
-        const s = g.enemies.filter((e) => e.kind === 'suima').at(-1)!;
-        let hold = 0;
-        let f0 = 0;
-        run(g, 60 * 12, (g, f) => {
-          const p = g.player;
-          // 酒の手前で、タイミングを待つ
-          if (p.x > 186 * TILE && p.x < 187 * TILE && f0 === 0) f0 = f;
-          if (f0 > 0 && f - f0 < wait * 60) return {};
-          if (p.onGround && hold <= 0 && s.alive && s.x > p.x && s.x - (p.x + p.w) < d) hold = 18;
-          hold--;
-          return { right: true, jump: hold > 0 };
-        });
-        cleared = g.phase === 'clear' && g.hits === 0;
-      }
+      const g = setup(173);
+      const s = g.enemies.filter((e) => e.kind === 'suima').at(-1)!;
+      let hold = 0;
+      run(g, 60 * 12, (g) => {
+        const p = g.player;
+        if (p.onGround && hold <= 0 && s.alive && s.x > p.x && s.x - (p.x + p.w) < d) hold = 18;
+        hold--;
+        return { right: true, jump: hold > 0 };
+      });
+      cleared = g.phase === 'clear' && g.hits === 0;
     }
     expect(cleared).toBe(true);
   });
 
-  it('酒は、地上を走り抜けるだけだと当たることがある（タイミングが要る）', () => {
-    let hitSomeTime = false;
-    for (let delay = 0; delay < 3 && !hitSomeTime; delay += 0.2) {
-      const g = setup(186);
-      run(g, 60 * 6, (_g, f) => ({ right: f > delay * 60 }), (g) => g.hits > 0);
-      hitSomeTime = g.hits > 0;
-    }
-    expect(hitSomeTime).toBe(true);
+  it('酒は 5 本で、1 本目はスタートのすぐ先にある', () => {
+    const g = setupAt(buildYear2, 2, G, { keepSake: true });
+    expect(g.sakes.length).toBe(5);
+    expect(Math.min(...g.sakes.map((s) => s.x))).toBeLessThan(6 * TILE + TILE);
   });
 
   it('目標タイムは 1 年より長い', () => {

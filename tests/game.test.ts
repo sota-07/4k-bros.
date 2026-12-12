@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Game, type InputState, P, emptyInput } from '../src/game';
 import { TILE, buildTestStage } from '../src/level';
 import { lowestFilledRow, spriteRowsAreValid } from '../src/sprites';
+import { hopper } from './bot';
 
 const DT = 1 / 60;
 
@@ -181,33 +182,9 @@ describe('試験ステージ', () => {
     expect(g.hits).toBeLessThanOrEqual(2);
   });
 
-  it('酒の足場を、酒が下がったすきに越えてゴールできる', () => {
+  it('机の足場を越えてゴールできる', () => {
     const g = setup(111, 14);
-    let jumpHold = 0;
-    run(g, 60 * 20, (g) => {
-      const p = g.player;
-      if (p.onGround && jumpHold <= 0) {
-        // 前方の酒が高い位置にいるあいだは待つ
-        const blocking = g.enemies.some((e) => e.kind === 'sake' && e.alive && e.x - p.x > -10 && e.x - p.x < 90 && e.y < e.baseY + 12);
-        const edgeSoon = !g.isOnGround({ ...p, x: p.x + 18 });
-        const ahead = g.solidRect(p.x + p.w + 4, p.y + p.h, 2, 1) || g.isOnGround({ ...p, x: p.x + 6 });
-        if (edgeSoon && blocking) return { left: p.vx > 0 };
-        if (!ahead) {
-          if (blocking) return { left: p.vx > 0 };
-          jumpHold = 18;
-        }
-      }
-      jumpHold--;
-      // 落下中、足場の端を越えそうならブレーキ
-      if (!p.onGround && p.vy > 0 && g.enemies.some((e) => e.kind === 'sake' && e.x - p.x > 0 && e.x - p.x < 70)) {
-        const landsHere = (dx: number) => {
-          for (let k = 1; k < 48; k++) if (g.isOnGround({ ...p, x: p.x + dx, y: p.y + k })) return true;
-          return false;
-        };
-        if (landsHere(0) && !landsHere(24)) return { left: true };
-      }
-      return { right: true, jump: jumpHold > 0 };
-    });
+    run(g, 60 * 20, hopper([120, 126, 132, 139]));
     expect(g.phase).toBe('clear');
     expect(g.hits).toBe(0);
   });

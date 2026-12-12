@@ -68,6 +68,27 @@ export const P = {
   alarmGone: 2.5,
 };
 
+/** 酒：取ると虹色に光って運動神経がよくなり、そのあと酔って、最後に吐くかの抽選 */
+export const SAKE = {
+  /** 光っている（運動神経がいい）時間 */
+  buzzTime: 8,
+  /** そのあと酔っている時間 */
+  drunkTime: 5,
+  /** 光っているあいだの足の速さ・ジャンプ初速の倍率（ジャンプの高さはおよそ 2 乗で効く） */
+  speedMul: 1.3,
+  jumpMul: 1.13,
+  /** 酔っているあいだの足の速さの倍率 */
+  drunkSpeedMul: 0.5,
+  /** 酔っているあいだ、勝手に左右へふらつく強さ（px / 秒） */
+  sway: 70,
+  /** 酔いがさめたときに吐く確率。光っている・酔っているあいだに次の酒を取ると 2 倍になる */
+  vomitChance: 1 / 3,
+  /** 吐いているあいだ動けない時間 */
+  vomitTime: 1.2,
+  /** 取れる範囲（中心からの半径） */
+  radius: 8,
+};
+
 /** 投げたときの飛び方（アイテムごと） */
 const THROW: Record<ItemKind, { vx: number; vy: number; vyUp: number; gravity: number; w: number; h: number; name: string }> = {
   kakomon: { vx: 240, vy: -110, vyUp: -330, gravity: 1, w: 22, h: 14, name: 'つかんだ！' },
@@ -114,6 +135,11 @@ export interface Player extends Body {
   pulledBy: Enemy | null;
   /** アニメーション用 */
   runTime: number;
+  /** 酒：光っている残り時間 / 酔っている残り時間 / 酔いがさめたときに吐く確率 / 吐いている残り時間 */
+  buzz: number;
+  drunk: number;
+  vomitChance: number;
+  vomiting: number;
 }
 
 export interface Item extends Body {
@@ -127,7 +153,7 @@ export interface Item extends Body {
 }
 
 export interface Enemy {
-  kind: 'suima' | 'sake' | 'smaho';
+  kind: 'suima' | 'smaho';
   x: number;
   y: number;
   w: number;
@@ -139,6 +165,13 @@ export interface Enemy {
   dir: 1 | -1;
   alive: boolean;
   t: number;
+}
+
+/** 酒（触れると自動で取る） */
+export interface Sake {
+  x: number;
+  y: number;
+  taken: boolean;
 }
 
 export interface Coin {
@@ -221,6 +254,7 @@ export class Game {
   items: Item[] = [];
   enemies: Enemy[] = [];
   coins: Coin[] = [];
+  sakes: Sake[] = [];
   checkpoints: Checkpoint[] = [];
   goal = { x: 0, y: 0, w: 28, h: 40 };
   particles: Particle[] = [];
@@ -234,7 +268,8 @@ export class Game {
   shake = 0;
   private prev: InputState = emptyInput();
 
-  constructor(readonly level: Level) {
+  /** 抽選に使う乱数（テストでは固定の値を入れる） */
+  constructor(readonly level: Level, private readonly rng: () => number = Math.random) {
     this.reset();
   }
 
@@ -244,6 +279,7 @@ export class Game {
     this.items = [];
     this.enemies = [];
     this.coins = [];
+    this.sakes = [];
     this.checkpoints = [];
     this.particles = [];
     this.time = 0;
@@ -285,7 +321,7 @@ export class Game {
           this.enemies.push(makeEnemy('suima', px + TILE / 2, py + TILE, e.minX * TILE, (e.maxX + 1) * TILE));
           break;
         case 'sake':
-          this.enemies.push(makeEnemy('sake', px + TILE / 2, py + TILE, 0, 0));
+          this.sakes.push({ x: px + TILE / 2, y: py + TILE / 2, taken: false });
           break;
         case 'goal':
           this.goal = { x: px + TILE / 2 - 14, y: py + TILE - 40, w: 28, h: 40 };
@@ -305,6 +341,7 @@ export class Game {
       canDash: true, dashTimer: 0, dashDirX: 0, dashDirY: 0, wallLock: 0,
       climbing: false, grabCooldown: 0, stamina: P.stamina, wallSliding: false,
       carrying: null, hurt: 0, invuln: 0, onFuton: false, futonTime: 0, pulledBy: null, runTime: 0,
+      buzz: 0, drunk: 0, vomitChance: SAKE.vomitChance, vomiting: 0,
     };
   }
 
@@ -319,6 +356,9 @@ export class Game {
   }
   get falls(): number {
     return this.penalties.filter((x) => x === 'fall').length;
+  }
+  get vomits(): number {
+    return this.penalties.filter((x) => x === 'vomit').length;
   }
   get creditsTaken(): number {
     return this.coins.filter((c) => !c.required && c.taken).length;
@@ -363,8 +403,9 @@ export class Game {
         const p = this.player;
         p.invuln = Math.max(0, p.invuln - dt);
         p.hurt = Math.max(0, p.hurt - dt);
-        // 吹っ飛んでいるあいだは操作できない
-        if (p.hurt > 0) this.updatePlayer(dt, emptyInput(), () => false);
+        this.updateSake(p, dt);
+        // 吹っ飛んでいる・吐いているあいだは操作できない
+        if (p.hurt > 0 || p.vomiting > 0) this.updatePlayer(dt, emptyInput(), () => false);
         else this.updatePlayer(dt, input, pressed);
         break;
       }
@@ -493,10 +534,11 @@ export class Game {
       this.updateClimb(p, dt, my, mx, touchDir);
     } else {
       // ── 横移動 ──
-      const target = mx * P.run * (p.onFuton ? P.futonSpeedMul : 1) + this.pullDrift(p);
+      const run = P.run * (p.onFuton ? P.futonSpeedMul : 1) * this.sakeSpeedMul(p);
+      const target = mx * run + this.pullDrift(p) + this.drunkSway(p);
       let accel = p.onGround ? P.groundAccel : P.airAccel;
       if (p.wallLock > 0) accel *= 0.25;
-      if (!p.onGround && Math.abs(p.vx) > P.run && Math.sign(p.vx) === mx) {
+      if (!p.onGround && Math.abs(p.vx) > run && Math.sign(p.vx) === mx) {
         p.vx = approach(p.vx, target, P.overspeedDecel * dt);
       } else {
         p.vx = approach(p.vx, target, accel * dt);
@@ -607,7 +649,7 @@ export class Game {
   private doJump(p: Player): void {
     p.jumpBuffer = 0;
     p.coyote = 0;
-    p.vy = -P.jump * (p.carrying ? P.carryJumpMul : 1) * (p.onFuton ? P.futonJumpMul : 1);
+    p.vy = -P.jump * (p.carrying ? P.carryJumpMul : 1) * (p.onFuton ? P.futonJumpMul : 1) * (p.buzz > 0 ? SAKE.jumpMul : 1);
     p.varJump = true;
     p.onGround = false;
     p.grabCooldown = P.grabCooldown;
@@ -691,6 +733,15 @@ export class Game {
         }
       }
     }
+    // 酒
+    for (const sk of this.sakes) {
+      if (sk.taken) continue;
+      const r = SAKE.radius;
+      if (overlap(p, { x: sk.x - r, y: sk.y - r, w: r * 2, h: r * 2 })) {
+        sk.taken = true;
+        this.drinkSake(p, sk);
+      }
+    }
     // チェックポイント
     for (const cp of this.checkpoints) {
       if (!cp.active && overlap(p, { x: cp.x - 8, y: cp.y - 32, w: 16, h: 32 })) {
@@ -721,6 +772,67 @@ export class Game {
     this.shake = 0.25;
     this.scatterCredits(p.x + p.w / 2, p.y + p.h / 2, 5);
     this.popText(p.x + p.w / 2, p.y - 10, e ? `被弾！ ×${this.hits}` : '二度寝…！', '#ff8a8a');
+  }
+
+  // ───────────── 酒 ─────────────
+
+  private drinkSake(p: Player, sk: Sake): void {
+    const again = p.buzz > 0 || p.drunk > 0;
+    // 光っている・酔っているあいだに飲むと、光り直すが吐く確率は 2 倍
+    p.vomitChance = again ? Math.min(1, p.vomitChance * 2) : SAKE.vomitChance;
+    p.buzz = SAKE.buzzTime;
+    p.drunk = 0;
+    this.burst(sk.x, sk.y, 16, '#ffe066');
+    this.burst(sk.x, sk.y, 10, '#8fd8ff');
+    this.popText(sk.x, sk.y - 12, again ? 'おかわり！' : '酒！ 体が軽い！', '#fff6c8');
+  }
+
+  /** 光る → 酔う → 吐くかの抽選、の時間を進める */
+  private updateSake(p: Player, dt: number): void {
+    if (p.vomiting > 0) p.vomiting = Math.max(0, p.vomiting - dt);
+    if (p.buzz > 0) {
+      p.buzz -= dt;
+      if (p.buzz <= 0) {
+        p.buzz = 0;
+        p.drunk = SAKE.drunkTime;
+        this.popText(p.x + p.w / 2, p.y - 14, 'ヒック…', '#ffd0e0');
+      }
+    } else if (p.drunk > 0) {
+      p.drunk -= dt;
+      if (p.drunk <= 0) {
+        p.drunk = 0;
+        if (this.rng() < p.vomitChance) this.vomit(p);
+        else this.popText(p.x + p.w / 2, p.y - 14, 'セーフ…', '#b8f5c8');
+        p.vomitChance = SAKE.vomitChance;
+      }
+    }
+  }
+
+  /** 酔いがさめたときの抽選に外れた：その場で吐く。転落と同じ重さでぶっとぶ */
+  private vomit(p: Player): void {
+    this.penalties.push('vomit');
+    p.vomiting = SAKE.vomitTime;
+    p.vx = 0;
+    p.dashTimer = 0;
+    p.climbing = false;
+    p.invuln = Math.max(p.invuln, SAKE.vomitTime + 0.5);
+    this.dropCarried();
+    this.shake = 0.3;
+    this.scatterCredits(p.x + p.w / 2, p.y, 8);
+    this.popText(p.x + p.w / 2, p.y - 14, '吐いた…！', '#ff8a8a');
+  }
+
+  private sakeSpeedMul(p: Player): number {
+    if (p.buzz > 0) return SAKE.speedMul;
+    if (p.drunk > 0) return SAKE.drunkSpeedMul;
+    return 1;
+  }
+
+  /** 酔っているあいだ、勝手に左右へふらつく（ゆっくりした波と速い波を重ねる） */
+  private drunkSway(p: Player): number {
+    if (p.drunk <= 0) return 0;
+    const t = this.time;
+    return SAKE.sway * (Math.sin(t * 1.9) + 0.7 * Math.sin(t * 4.7 + 1)) / 1.7;
   }
 
   /** 穴・トゲ：チェックポイントに戻されて、被弾 2 回分 */
@@ -823,8 +935,8 @@ export class Game {
               this.burst(it.x + it.w / 2, it.y + it.h / 2, 10, it.kind === 'energy' ? '#7dff9a' : '#ffb347');
             }
             this.shake = 0.15;
-            const color = e.kind === 'suima' ? '#b9a6ff' : e.kind === 'smaho' ? '#9fe0ff' : '#ffd0e0';
-            const text = e.kind === 'suima' ? '目が覚めた！' : e.kind === 'smaho' ? '画面オフ！' : 'しらふ！';
+            const color = e.kind === 'suima' ? '#b9a6ff' : '#9fe0ff';
+            const text = e.kind === 'suima' ? '目が覚めた！' : '画面オフ！';
             this.burst(e.x, e.y - e.h / 2, 18, color);
             this.popText(e.x, e.y - e.h - 6, text, '#ffffff');
             break;
@@ -844,18 +956,13 @@ export class Game {
     for (const e of this.enemies) {
       e.t += dt;
       if (!e.alive) continue;
-      if (e.kind === 'suima' || e.kind === 'smaho') {
-        e.x += e.dir * (e.kind === 'smaho' ? 26 : 22) * dt;
-        if (e.x + e.w / 2 > e.maxX) {
-          e.x = e.maxX - e.w / 2;
-          e.dir = -1;
-        } else if (e.x - e.w / 2 < e.minX) {
-          e.x = e.minX + e.w / 2;
-          e.dir = 1;
-        }
-      } else {
-        e.x = e.baseX + Math.sin(e.t * 0.9) * 14;
-        e.y = e.baseY + Math.sin(e.t * 2.2) * 22;
+      e.x += e.dir * (e.kind === 'smaho' ? 26 : 22) * dt;
+      if (e.x + e.w / 2 > e.maxX) {
+        e.x = e.maxX - e.w / 2;
+        e.dir = -1;
+      } else if (e.x - e.w / 2 < e.minX) {
+        e.x = e.minX + e.w / 2;
+        e.dir = 1;
       }
     }
   }
@@ -1020,8 +1127,8 @@ export class Game {
 }
 
 function makeEnemy(kind: Enemy['kind'], cx: number, bottom: number, minX: number, maxX: number): Enemy {
-  const w = kind === 'suima' ? 24 : kind === 'smaho' ? 14 : 16;
-  const h = kind === 'suima' ? 28 : kind === 'smaho' ? 30 : 24;
+  const w = kind === 'suima' ? 24 : 14;
+  const h = kind === 'suima' ? 28 : 30;
   return { kind, x: cx, y: bottom, w, h, baseX: cx, baseY: bottom, minX, maxX, dir: -1, alive: true, t: 0 };
 }
 
