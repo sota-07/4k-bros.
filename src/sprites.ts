@@ -1,122 +1,279 @@
 // ドット絵（文字の並びで描いて、起動時に小さな canvas に焼く）
-// 主人公：黒ジャージ・センター分けの大学生
+// 主人公：上下黒ジャージ（横に白ライン）・センター分けの大学生。顔は描かない
+// 1コマは 19x32（縁取りは bakeSprite が外側に 1px 付ける）
 
 const PALETTE: Record<string, string> = {
-  h: '#2b1d16', // 髪
-  H: '#4a3326', // 髪のハイライト
-  s: '#f3c9a2', // 肌
-  S: '#d9a47e', // 肌の影
-  e: '#1a1418', // 目
-  m: '#b5654f', // 口
-  j: '#24242c', // ジャージ
-  J: '#363641', // ジャージのハイライト
-  w: '#eef0f6', // 白ライン（ダッシュ使用後は灰色に差し替え）
-  z: '#c9ccd6', // ファスナー
-  b: '#f2f2f2', // くつ
-  B: '#c63b3b', // くつのライン
+  h: '#2a1c16', // 髪
+  H: '#48312d', // 髪のハイライト（分け目）
+  s: '#f7caa0', // 肌
+  S: '#edaa88', // 肌の影
+  j: '#2b2a38', // ジャージ
+  J: '#4b4a58', // ファスナー
+  w: '#f2f1f6', // 白ライン・くつ（ダッシュ使用後は灰色に差し替え）
 };
+
+export const PLAYER_COLS = 19;
+export const PLAYER_ROWS = 32;
 
 const HEAD = [
-  '.....hhhhhh.....',
-  '...hhhhhhhhhh...',
-  '..hhhHhhhhHhhh..',
-  '..hhhhhhshhhhhh.',
-  '..hhhhhsssshhhh.',
-  '..hhhhssssssshh.',
-  '..hhhsssssssssh.',
-  '..hhsssesssesh..',
-  '..hhssssssssss..',
-  '...hSsssssmsss..',
-  '.....sssssss....',
+  '...................',
+  '.......hhHhh.......',
+  '......hhhhhhh......',
+  '.....hhhSsShhh.....',
+  '.....hhhssshhh.....',
+  '.....hhSsssShh.....',
+  '......Ssssss.......',
+  '......ssssss.......',
+  '.......sssss.......',
+  '........ss.........',
 ];
 
-const BODY = [
-  '....jjjwzwjjj...',
-  '...jjjJjzjjjjj..',
-  '..jjjJjjzjjjjjj.',
-  '..wjjjjjzjjjjjw.',
-  '..wjjjjjzjjjjjw.',
-  '..sjjjjjjjjjjjs.',
-  '....jjjjjjjj....',
+const BODY_STAND = [
+  '......wwjjjww......',
+  '.....wjjwwwjjw.....',
+  '.....wjjJjjjjw.....',
+  '....wj.jJjjj.jw....',
+  '....wj.jjjjj.jw....',
+  '....wj.jjjjj.jw....',
+  '....wj.jjjjj.jw....',
+  '....wj.jjjjj.jw....',
+  '....ss.jjjjj.ss....',
+  '.......jjjjj.......',
+  '......wjjjjjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '.....wwww.wwww.....',
+  '...................',
 ];
 
-const LEGS_STAND = [
-  '....jjjjjjjj....',
-  '....wjj..jjw....',
-  '....wjj..jjw....',
-  '....bbb..bbb....',
-  '...bBbb..bBbb...',
-  '................',
+const BODY_RUN1 = [
+  '.......wjjjw.......',
+  '......wjwwwjww.....',
+  '.....wjjJjjjjjw....',
+  '....wjjjJjjjjjws...',
+  '...wjj.jjjjj.jws...',
+  '...wj..jjjjj.......',
+  '...ss..jjjjj.......',
+  '.......jjjjj.......',
+  '.......jjjjj.......',
+  '.......jjjjj.......',
+  '.......jjjjj.......',
+  '......wjjjjjw......',
+  '.....wjj...jjw.....',
+  '....wjj.....jjw....',
+  '...wjj.......jjw...',
+  '...wj.........jw...',
+  '...wj.........jw...',
+  '..www.........www..',
+  '...................',
+  '...................',
+  '...................',
+  '...................',
 ];
 
-const LEGS_RUN1 = [
-  '...jjjjjjjjjj...',
-  '..wjjj....jjjw..',
-  '.wjj.......jjw..',
-  '.bbb........bbb.',
-  'bBbb........bBbb',
-  '................',
+const BODY_RUN2 = [
+  '.......wjjjw.......',
+  '......wjwwwjw......',
+  '.....wjjJjjjjw.....',
+  '....wj.jJjjj.jw....',
+  '....wj.jjjjj.jw....',
+  '....wj.jjjjj.jw....',
+  '....wj.jjjjj.jw....',
+  '....wj.jjjjj.jw....',
+  '....ss.jjjjj.ss....',
+  '.......jjjjj.......',
+  '......wjjjjjw......',
+  '.......wjjjw.......',
+  '.......wjjjw.......',
+  '.......wjjjw.......',
+  '.......wjjjw.......',
+  '.......wjjjw.......',
+  '.......wjjjw.......',
+  '.......wjjjw.......',
+  '.......wjjjw.......',
+  '.......wjjjw.......',
+  '.......wwwwww......',
+  '...................',
 ];
 
-const LEGS_RUN2 = [
-  '....jjjjjjjj....',
-  '.....wjjjjw.....',
-  '.....wjjjjw.....',
-  '.....bbbbbb.....',
-  '....bBbbbBbb....',
-  '................',
+const BODY_RUN3 = [
+  '.......wjjjw.......',
+  '.....wwjwwwjw......',
+  '....wjjjJjjjjw.....',
+  '...swjjjJjjjjjw....',
+  '...swj.jjjjj.jjw...',
+  '.......jjjjj..jw...',
+  '.......jjjjj..ss...',
+  '.......jjjjj.......',
+  '.......jjjjj.......',
+  '.......jjjjj.......',
+  '.......jjjjj.......',
+  '......wjjjjjw......',
+  '.....wjj...jjw.....',
+  '....wjj.....jjw....',
+  '...wjj.......jjw...',
+  '...wj.........jw...',
+  '...wj.........jw...',
+  '..www.........www..',
+  '...................',
+  '...................',
+  '...................',
+  '...................',
 ];
 
-const LEGS_JUMP = [
-  '....jjjjjjjj....',
-  '...wjjj..jjw....',
-  '..bbjj...jjw....',
-  '..bBb....bbb....',
-  '.........bBbb...',
-  '................',
+const BODY_JUMP = [
+  '.......wjjjw.......',
+  '......wjwwwjww.....',
+  '.....wjjJjjjjjw....',
+  '....wjjjJjjjjjws...',
+  '...wjj.jjjjj.jws...',
+  '...wj..jjjjj.......',
+  '...ss..jjjjj.......',
+  '.......jjjjj.......',
+  '.......jjjjj.......',
+  '.......jjjjj.......',
+  '......wjjjjjw......',
+  '.....wjjj.jjw......',
+  '....wjjj..jjw......',
+  '...wjjj...jjw......',
+  '...wjj....jjw......',
+  '..www.....jjw......',
+  '..........jjw......',
+  '..........jjw......',
+  '..........jjw......',
+  '..........wwww.....',
+  '...................',
+  '...................',
 ];
 
-/** 壁につかまっているとき（腕を前に伸ばす） */
 const BODY_CLIMB = [
-  '....jjjwzwjjj...',
-  '...jjjJjzjjjjjws',
-  '..jjjJjjzjjjjjjs',
-  '..wjjjjjzjjjjjw.',
-  '..wjjjjjzjjjjjw.',
-  '..sjjjjjjjjjjj..',
-  '....jjjjjjjj....',
+  '.......wjjjw.......',
+  '......wjwwwjww.....',
+  '......wjJjjjjjw....',
+  '.......jJjjjwwwws..',
+  '.......jjjjjjjjjs..',
+  '.......jjjjj.......',
+  '.......jjjjjwwwws..',
+  '.......jjjjjjjjjs..',
+  '.......jjjjj.......',
+  '.......jjjjj.......',
+  '......wjjjjjw......',
+  '.....wjjj.jjw......',
+  '....wjjj..jjw......',
+  '...wjjj...jjw......',
+  '...wjj....jjw......',
+  '..www.....jjw......',
+  '..........jjw......',
+  '..........jjw......',
+  '..........jjw......',
+  '..........wwww.....',
+  '...................',
+  '...................',
 ];
 
-/** 過去問を持ち上げているとき（両腕を上げる） */
-const HEAD_CARRY = HEAD.map((row, i) => {
-  const arm = i <= 1 ? 's' : i % 3 === 0 ? 'w' : 'j';
-  return row.slice(0, 1) + arm + row.slice(2, 14) + arm + row.slice(15);
-});
-const BODY_CARRY = [
-  '.jjjjjjwzwjjjjj.',
-  '..jjjJjzjjjjjj..',
-  '..jjjJjjzjjjjjj.',
-  '...jjjjjzjjjjj..',
-  '...jjjjjzjjjjj..',
-  '...jjjjjjjjjjj..',
-  '....jjjjjjjj....',
+/** 落下中（両腕を上げてバタバタ）。腕が顔の横まで来るので頭ごと持つ */
+const FALL = [
+  '...................',
+  '.......hhHhh.......',
+  '......hhhhhhh......',
+  '.....hhhSsShhh.....',
+  '.....hhhssshhh.....',
+  '.....hhSsssShh.....',
+  '......Ssssss.......',
+  '..ss..ssssss...ss..',
+  '..wj...sssss...jw..',
+  '...wj...ss....jw...',
+  '....wj.wjjjw.jw....',
+  '.....wwjwwwjww.....',
+  '.......jJjjj.......',
+  '.......jJjjj.......',
+  '.......jjjjj.......',
+  '.......jjjjj.......',
+  '.......jjjjj.......',
+  '.......jjjjj.......',
+  '.......jjjjj.......',
+  '.......jjjjj.......',
+  '......wjjjjjw......',
+  '......wjj.jjw......',
+  '.....wjj...jjw.....',
+  '.....wjj...jjw.....',
+  '.....wjj...jjw.....',
+  '....wjj.....jjw....',
+  '....wjj.....jjw....',
+  '....www.....www....',
+  '...................',
+  '...................',
+  '...................',
+  '...................',
 ];
 
-export type PlayerPose = 'stand' | 'run1' | 'run2' | 'jump' | 'fall' | 'climb' | 'carry' | 'carryRun';
+/** 過去問を持ち上げているとき（両腕を頭の上へ）。上半身だけ */
+const UPPER_CARRY = [
+  '...................',
+  '..ss...hhHhh...ss..',
+  '..wj..hhhhhhh..jw..',
+  '..wj.hhhSsShhh.jw..',
+  '..wj.hhhssshhh.jw..',
+  '..wj.hhSsssShh.jw..',
+  '..wj..Ssssss...jw..',
+  '..wj..ssssss...jw..',
+  '..wj...sssss...jw..',
+  '...wj...ss....jw...',
+  '....wj.wjjjw.jw....',
+  '.....wwjwwwjww.....',
+  '.......jJjjj.......',
+  '.......jJjjj.......',
+  '.......jjjjj.......',
+  '.......jjjjj.......',
+  '.......jjjjj.......',
+  '.......jjjjj.......',
+  '.......jjjjj.......',
+  '.......jjjjj.......',
+];
+
+export type PlayerPose =
+  | 'stand' | 'idle2'
+  | 'run1' | 'run2' | 'run3' | 'run4'
+  | 'jump' | 'fall' | 'climb' | 'carry' | 'carryRun';
+
+/** 足のいちばん下を、立ちと同じ行（下から 2 行目）にそろえる。走りの脚を開いたコマは元の絵だと浮いているため */
+function onGround(rows: string[]): string[] {
+  let blank = 0;
+  while (blank < rows.length && !/[^.]/.test(rows[rows.length - 1 - blank]!)) blank++;
+  const shift = Math.max(0, blank - 1);
+  return [...Array<string>(shift).fill('.'.repeat(PLAYER_COLS)), ...rows.slice(0, rows.length - shift)];
+}
+
+const STAND = [...HEAD, ...BODY_STAND];
+const RUN1 = onGround([...HEAD, ...BODY_RUN1]);
+const RUN2 = [...HEAD, ...BODY_RUN2];
+
+/** 待機の呼吸：上半身ごと 1 ドット沈める（脚の行を 1 つ詰める） */
+const IDLE2 = ['.'.repeat(PLAYER_COLS), ...STAND.slice(0, 25), ...STAND.slice(26)];
 
 const POSES: Record<PlayerPose, string[]> = {
-  stand: [...HEAD, ...BODY, ...LEGS_STAND],
-  run1: [...HEAD, ...BODY, ...LEGS_RUN1],
-  run2: [...HEAD, ...BODY, ...LEGS_RUN2],
-  jump: [...HEAD, ...BODY, ...LEGS_JUMP],
-  fall: [...HEAD, ...BODY, ...LEGS_RUN2],
-  climb: [...HEAD, ...BODY_CLIMB, ...LEGS_JUMP],
-  carry: [...HEAD_CARRY, ...BODY_CARRY, ...LEGS_STAND],
-  carryRun: [...HEAD_CARRY, ...BODY_CARRY, ...LEGS_RUN1],
+  stand: STAND,
+  idle2: IDLE2,
+  run1: RUN1,
+  run2: RUN2,
+  run3: onGround([...HEAD, ...BODY_RUN3]),
+  run4: RUN2,
+  jump: [...HEAD, ...BODY_JUMP],
+  fall: FALL,
+  climb: [...HEAD, ...BODY_CLIMB],
+  carry: [...UPPER_CARRY, ...STAND.slice(20)],
+  carryRun: onGround([...UPPER_CARRY, ...BODY_RUN1.slice(10)]),
 };
 
-export const PLAYER_SPRITE_W = 16 + 2;
-export const PLAYER_SPRITE_H = 24 + 2;
+export const PLAYER_SPRITE_W = PLAYER_COLS + 2;
+export const PLAYER_SPRITE_H = PLAYER_ROWS + 2;
 
 /** 文字の並びから、外側に 1px の縁取りを付けた canvas を作る */
 export function bakeSprite(rows: string[], palette: Record<string, string>, outline = '#121018'): HTMLCanvasElement {
@@ -159,5 +316,12 @@ export function bakePlayerSprites(): PlayerSprites {
 
 /** テストやデバッグ用：ドット絵の行の幅がそろっているか */
 export function spriteRowsAreValid(): boolean {
-  return Object.values(POSES).every((rows) => rows.length === 24 && rows.every((r) => r.length === 16));
+  return Object.values(POSES).every((rows) => rows.length === PLAYER_ROWS && rows.every((r) => r.length === PLAYER_COLS));
+}
+
+/** テスト用：そのポーズの絵で、何も描かれていない行を除いたいちばん下の行 */
+export function lowestFilledRow(pose: PlayerPose): number {
+  const rows = POSES[pose];
+  for (let y = rows.length - 1; y >= 0; y--) if (/[^.]/.test(rows[y]!)) return y;
+  return -1;
 }

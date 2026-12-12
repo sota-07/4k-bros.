@@ -4,11 +4,16 @@ import { GRADING, formatGpa, round2 } from './grading';
 import { type ButtonId, BUTTON_LABEL, type Input } from './input';
 import { type DecorKind, TILE, Tile, isSolidTile, tileAt } from './level';
 import type { StageSelect } from './select';
-import { type PlayerPose, type PlayerSprites, bakePlayerSprites } from './sprites';
+import { PLAYER_ROWS, PLAYER_SPRITE_W, type PlayerPose, type PlayerSprites, bakePlayerSprites } from './sprites';
 import { STAGES, cumulativeGpa, isUnlocked, totalCredits, unlockHint } from './stages';
 
 /** 画面の縦に映る範囲（ワールド px） */
 export const VIEW_H = 216;
+
+/** 走りは 4 コマでループ */
+const RUN_CYCLE: PlayerPose[] = ['run1', 'run2', 'run3', 'run4'];
+/** 持ち上げた物を描くときに上へずらす量（主人公の絵の手の高さに合わせる） */
+const CARRY_LIFT = 11;
 
 const FONT = '"Hiragino Kaku Gothic ProN","Hiragino Sans","Noto Sans JP","Yu Gothic",sans-serif';
 
@@ -73,8 +78,15 @@ export class Renderer {
     if (game.phase !== 'fall') this.drawPlayer(game.player);
     for (const it of game.items) {
       if (it.consumed) continue;
+      // 持ち上げている物は、絵の手の上に乗るよう少し上に描く（位置の計算は変えない）
+      const lifted = game.player.carrying === it;
+      if (lifted) {
+        ctx.save();
+        ctx.translate(0, -CARRY_LIFT);
+      }
       if (it.kind === 'kakomon') this.drawKakomon(it);
       else this.drawDrink(it);
+      if (lifted) ctx.restore();
     }
     if (game.level.theme === 'spring') this.drawPetals();
     this.drawParticles(game);
@@ -867,8 +879,8 @@ export class Renderer {
     if (p.climbing) pose = 'climb';
     else if (p.carrying) pose = p.onGround && p.runTime > 0 && Math.floor(p.runTime * 10) % 2 === 0 ? 'carryRun' : 'carry';
     else if (!p.onGround) pose = p.vy < 0 ? 'jump' : 'fall';
-    else if (p.runTime > 0) pose = Math.floor(p.runTime * 10) % 2 === 0 ? 'run1' : 'run2';
-    else pose = 'stand';
+    else if (p.runTime > 0) pose = RUN_CYCLE[Math.floor(p.runTime * 12) % RUN_CYCLE.length]!;
+    else pose = Math.floor(this.t * 2) % 2 === 0 ? 'stand' : 'idle2';
     const set = this.sprites[pose];
     const img = p.canDash ? set.normal : set.tired;
     // スタミナが少ないと点滅
@@ -877,11 +889,12 @@ export class Renderer {
     if (p.invuln > 0 && Math.floor(this.t * 16) % 2 === 0) ctx.globalAlpha = 0.3;
     const dx = Math.round(p.x + p.w / 2);
     // ふとんの上では少し沈む
-    const dy = Math.round(p.y + p.h - 24 + (p.onFuton ? 4 : 0));
+    // 絵の足元（いちばん下の行）を当たり判定の足元にそろえる
+    const dy = Math.round(p.y + p.h - PLAYER_ROWS + (p.onFuton ? 4 : 0));
     ctx.save();
     ctx.translate(dx, dy);
     if (p.facing < 0) ctx.scale(-1, 1);
-    ctx.drawImage(img, -9, 0);
+    ctx.drawImage(img, -Math.floor(PLAYER_SPRITE_W / 2), 0);
     ctx.restore();
     ctx.globalAlpha = 1;
     // 二度寝ゲージ（たまると被弾）
