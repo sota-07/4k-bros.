@@ -81,12 +81,6 @@ describe('ステージ一覧と進級', () => {
         expect(g.requiredTotal).toBe(3);
         continue;
       }
-      if (s.id === 'y3' || s.id === 'y4') {
-        // 地形だけの骨組み：ゴールはスタートの右上（到達の確認はまだしない）
-        expect(g.goal.x).toBeGreaterThan(g.player.x + 100 * 16);
-        expect(g.goal.y).toBeLessThan(g.player.y - 30 * 16);
-        continue;
-      }
       g.phase = 'play';
       for (let f = 0; f < 60 * 10 && g.phase === 'play'; f++) g.update(DT, { ...emptyInput(), right: true });
       expect(g.phase).toBe('clear');

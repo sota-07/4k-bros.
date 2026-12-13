@@ -79,6 +79,30 @@ export const P = {
   sotsuronCharge: 0.55,
 };
 
+/**
+ * 締め切り：道筋に直角な「ライン」が迫ってくる。ラインが通り過ぎた後ろ側はぜんぶアウト。
+ * reach はラインの片側の長さ（px）。overdueTime は「締め切りオーバー」を見せてからやり直すまでの時間
+ */
+export const DEADLINE = { reach: 7 * TILE, overdueTime: 2.4 };
+
+/** 締め切りのラインの先頭：位置 (x, y)、進む向き (ux, uy)、いまいる区間の番号（pts の終点側） */
+export interface DeadlineFront {
+  x: number;
+  y: number;
+  ux: number;
+  uy: number;
+  seg: number;
+}
+
+/** 締め切りが通る道（px の折れ線）と、各点までの道のり */
+export interface DeadlineTrack {
+  pts: { x: number; y: number }[];
+  cum: number[];
+  total: number;
+  /** この秒数でゴールに着く */
+  time: number;
+}
+
 /** 酒：取ると虹色に光って運動神経がよくなり、そのあと酔って、最後に吐くかの抽選 */
 export const SAKE = {
   /** 光っている（運動神経がいい）時間 */
@@ -184,6 +208,10 @@ export interface Enemy {
   hitFlash: number;
   /** 発射した回数（弾の文字を切り替える用） */
   shotCount: number;
+  /** 乗っている寝坊の足場（足場が消えると一緒に落ちる） */
+  ride: AlarmPlatform | null;
+  /** 足場ごと落ちているときの落下速度 */
+  fallVy: number;
   t: number;
 }
 
@@ -249,7 +277,7 @@ export interface Particle {
   text?: string;
 }
 
-export type Phase = 'intro' | 'play' | 'fall' | 'clear';
+export type Phase = 'intro' | 'play' | 'fall' | 'overdue' | 'clear';
 
 const INTRO_TIME = 1.8;
 const FALL_TIME = 0.8;
@@ -284,6 +312,8 @@ export interface ResultView {
 
 export class Game {
   phase: Phase = 'intro';
+  /** 締め切り（ないステージは null） */
+  readonly deadline: DeadlineTrack | null;
   phaseTime = 0;
   time = 0;
   /** 被弾と転落の記録（起きた順） */
@@ -310,6 +340,7 @@ export class Game {
 
   /** 抽選に使う乱数（テストでは固定の値を入れる） */
   constructor(readonly level: Level, private readonly rng: () => number = Math.random) {
+    this.deadline = level.deadline ? makeDeadlineTrack(level.deadline.path, level.deadline.time) : null;
     this.reset();
   }
 
@@ -378,6 +409,10 @@ export class Game {
           this.goal = { x: px + TILE / 2 - 14, y: py + TILE - 40, w: 28, h: 40 };
           break;
       }
+    }
+    // 寝坊の足場の上に置いた敵は、その足場に乗せる
+    for (const e of this.enemies) {
+      e.ride = this.platforms.find((pl) => pl.y === e.baseY && e.baseX >= pl.x && e.baseX <= pl.x + pl.w) ?? null;
     }
     this.spawnPlayer();
     this.phase = 'intro';
@@ -458,8 +493,12 @@ export class Game {
         // 吹っ飛んでいる・吐いているあいだは操作できない
         if (p.hurt > 0 || p.vomiting > 0) this.updatePlayer(dt, emptyInput(), () => false);
         else this.updatePlayer(dt, input, pressed);
+        if (this.phase === 'play' && this.caughtByDeadline()) this.overdue();
         break;
       }
+      case 'overdue':
+        if (this.phaseTime > DEADLINE.overdueTime) this.reset();
+        break;
       case 'fall':
         if (this.phaseTime > FALL_TIME) this.respawnAfterFall();
         break;
@@ -896,6 +935,93 @@ export class Game {
     return SAKE.sway * (Math.sin(t * 1.9) + 0.7 * Math.sin(t * 4.7 + 1)) / 1.7;
   }
 
+  // ───────────── 締め切り ─────────────
+
+  /** 締め切りのラインの先頭（ラインの真ん中の点と、進む向き） */
+  deadlineFront(): DeadlineFront | null {
+    const d = this.deadline;
+    if (!d) return null;
+    return frontAt(d, d.total * Math.min(1, this.time / d.time));
+  }
+
+  /** 締め切りのラインの真ん中がいまいる場所（px） */
+  deadlinePos(): { x: number; y: number } | null {
+    const f = this.deadlineFront();
+    return f ? { x: f.x, y: f.y } : null;
+  }
+
+  /** 締め切りがゴールに着くまでの残り秒数 */
+  deadlineLeft(): number {
+    return this.deadline ? Math.max(0, this.deadline.time - this.time) : Infinity;
+  }
+
+  /** 主人公（の中心）と締め切りのラインの距離（px）。後ろ側に入っていれば 0。締め切りがないステージは Infinity */
+  deadlineDistance(): number {
+    const f = this.deadlineFront();
+    if (!f) return Infinity;
+    const p = this.player;
+    const cx = p.x + p.w / 2;
+    const cy = p.y + p.h / 2;
+    if (this.inDeadlineZone(cx, cy)) return 0;
+    // ラインは向き (ux, uy) に直角で、長さ 2 * reach
+    const along = (cx - f.x) * f.ux + (cy - f.y) * f.uy;
+    const side = Math.abs(-(cx - f.x) * f.uy + (cy - f.y) * f.ux);
+    return Math.hypot(along, Math.max(0, side - DEADLINE.reach));
+  }
+
+  /**
+   * 点 (x, y) が締め切りの後ろ側（もう通り過ぎたところ）か。
+   * 通り過ぎた道筋から reach 以内で、かつラインより後ろ。
+   */
+  inDeadlineZone(x: number, y: number): boolean {
+    const d = this.deadline;
+    const f = this.deadlineFront();
+    if (!d || !f) return false;
+    if ((x - f.x) * f.ux + (y - f.y) * f.uy > 0) return false; // ラインより前
+    const R = DEADLINE.reach;
+    for (let i = 1; i <= f.seg; i++) {
+      const a = d.pts[i - 1]!;
+      const b = i === f.seg ? f : d.pts[i]!;
+      const len = Math.hypot(b.x - a.x, b.y - a.y);
+      if (len > 0) {
+        const ux = (b.x - a.x) / len;
+        const uy = (b.y - a.y) / len;
+        const t = (x - a.x) * ux + (y - a.y) * uy;
+        const q = -(x - a.x) * uy + (y - a.y) * ux;
+        // 最初の区間は、スタートより手前もぜんぶ後ろ側
+        if ((t >= 0 || i === 1) && t <= len && Math.abs(q) <= R) return true;
+      }
+      // 曲がり角
+      if (i < f.seg && Math.hypot(x - d.pts[i]!.x, y - d.pts[i]!.y) <= R) return true;
+    }
+    return false;
+  }
+
+  /** 締め切りのラインに触れた（体のどこかが後ろ側に入った）、または時間切れ（締め切りがゴールに着いた） */
+  private caughtByDeadline(): boolean {
+    const d = this.deadline;
+    if (!d) return false;
+    if (this.time >= d.time) return true;
+    const p = this.player;
+    const pts: [number, number][] = [
+      [p.x + p.w / 2, p.y + p.h / 2],
+      [p.x, p.y],
+      [p.x + p.w, p.y],
+      [p.x, p.y + p.h],
+      [p.x + p.w, p.y + p.h],
+    ];
+    return pts.some(([x, y]) => this.inDeadlineZone(x, y));
+  }
+
+  /** 締め切りに捕まった：少し見せてから、ステージを最初からやり直す */
+  private overdue(): void {
+    const p = this.player;
+    this.dropCarried();
+    this.shake = 0.4;
+    this.burst(p.x + p.w / 2, p.y + p.h / 2, 26, '#ff5a6a');
+    this.setPhase('overdue');
+  }
+
   /** 穴・トゲ：チェックポイントに戻されて、被弾 2 回分 */
   private fall(): void {
     const p = this.player;
@@ -952,6 +1078,7 @@ export class Game {
       e.charge = 0;
       e.hitFlash = 0;
       e.shotCount = 0;
+      e.fallVy = 0;
       e.t = 0;
     }
     this.spawnPlayer();
@@ -1042,6 +1169,7 @@ export class Game {
     const p = this.player;
     for (const e of this.enemies) {
       e.t += dt;
+      if (e.alive && this.updateRider(e, dt)) continue;
       if (!e.alive || e.kind === 'bed') continue;
       e.hitFlash = Math.max(0, e.hitFlash - dt);
       if (e.kind === 'suima' || e.kind === 'smaho') {
@@ -1072,6 +1200,35 @@ export class Game {
         }
       }
     }
+  }
+
+  /**
+   * 寝坊の足場に乗っている敵：足場が消えたら一緒に落ち、足場が戻ったら元の場所に戻る。
+   * 落ちている（戻れない）あいだは true を返す
+   */
+  private updateRider(e: Enemy, dt: number): boolean {
+    const pl = e.ride;
+    if (!pl) return false;
+    const away = e.fallVy > 0;
+    if (pl.state === 'gone') {
+      if (e.y < (this.level.height + 4) * TILE) {
+        e.fallVy = Math.min(e.fallVy + P.gravity * dt, P.maxFall) || 1;
+        e.y += e.fallVy * dt;
+      }
+      e.charge = 0;
+      return true;
+    }
+    if (!away) return false;
+    // 足場が戻った：元の場所に戻す（主人公と重なるときは、離れるまで待つ）
+    if (overlap(this.player, { x: e.baseX - e.w / 2, y: e.baseY - e.h, w: e.w, h: e.h })) return true;
+    e.x = e.baseX;
+    e.y = e.baseY;
+    e.fallVy = 0;
+    e.dir = -1;
+    e.charge = 0;
+    e.fireCooldown = initialFireCooldown(e.kind);
+    this.burst(e.x, e.y - e.h / 2, 8, '#ffffff');
+    return false;
   }
 
   private patrolEnemy(e: Enemy, speed: number, dt: number): void {
@@ -1186,7 +1343,7 @@ export class Game {
     const cx = p.x + p.w / 2;
     const cy = p.y + p.h / 2;
     for (const e of this.enemies) {
-      if (!e.alive || e.kind !== 'smaho') continue;
+      if (!e.alive || e.kind !== 'smaho' || e.fallVy > 0) continue;
       const dx = e.x - cx;
       const dy = e.y - e.h / 2 - cy;
       if (Math.abs(dx) > P.pullRange || Math.abs(dy) > 56) continue;
@@ -1344,8 +1501,33 @@ function makeEnemy(kind: EnemyKind, cx: number, bottom: number, minX: number, ma
     charge: 0,
     hitFlash: 0,
     shotCount: 0,
+    ride: null,
+    fallVy: 0,
     t: 0,
   };
+}
+
+function makeDeadlineTrack(path: [number, number][], time: number): DeadlineTrack {
+  const pts = path.map(([tx, ty]) => ({ x: tx * TILE + TILE / 2, y: ty * TILE + TILE / 2 }));
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1]! + Math.hypot(pts[i]!.x - pts[i - 1]!.x, pts[i]!.y - pts[i - 1]!.y));
+  return { pts, cum, total: cum[cum.length - 1]!, time };
+}
+
+/** 道のり s の地点と、そこでの進む向き */
+function frontAt(d: DeadlineTrack, s: number): DeadlineFront {
+  for (let i = 1; i < d.pts.length; i++) {
+    if (s <= d.cum[i]! || i === d.pts.length - 1) {
+      const a = d.pts[i - 1]!;
+      const b = d.pts[i]!;
+      const len = d.cum[i]! - d.cum[i - 1]!;
+      const t = len > 0 ? clamp((s - d.cum[i - 1]!) / len, 0, 1) : 0;
+      const ux = len > 0 ? (b.x - a.x) / len : 1;
+      const uy = len > 0 ? (b.y - a.y) / len : 0;
+      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, ux, uy, seg: i };
+    }
+  }
+  return { ...d.pts[0]!, ux: 1, uy: 0, seg: 1 };
 }
 
 /** 敵の当たり判定（x は中心、y は足元） */
@@ -1374,4 +1556,8 @@ function shrink(r: Rect, n: number): Rect {
 
 function approach(v: number, target: number, step: number): number {
   return v < target ? Math.min(v + step, target) : Math.max(v - step, target);
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
 }
