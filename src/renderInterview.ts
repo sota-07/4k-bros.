@@ -536,7 +536,7 @@ function drawBubble(
   ctx.fillRect(baseX - 7, by + bh - 4, 14, 4);
 
   // 名札
-  const name = boss ? '面接官' : 'ぶっとび君';
+  const name = boss ? '面接官' : 'シャー・シン';
   ctx.font = `bold 11px ${FONT}`;
   const nw = ctx.measureText(name).width + 14;
   ctx.fillStyle = boss ? '#2c3a5a' : '#2b2a38';
