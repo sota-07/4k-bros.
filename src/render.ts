@@ -1,5 +1,5 @@
 // 描画まわり。ゲームの状態（Game）を読むだけで、書き換えない。
-import { type AlarmPlatform, type Enemy, type Game, type Item, type Player, P, SAKE } from './game';
+import { type AlarmPlatform, DEADLINE, type Enemy, type Game, type Item, type Player, P, SAKE } from './game';
 import { GRADING, formatGpa, round2 } from './grading';
 import { type ButtonId, BUTTON_LABEL, type Input } from './input';
 import { type DecorKind, TILE, Tile, isSolidTile, tileAt } from './level';
@@ -86,6 +86,7 @@ export class Renderer {
     this.drawProjectiles(game);
     if (game.phase === 'play' && game.player.pulledBy) this.drawPull(game.player, game.player.pulledBy);
     if (game.phase !== 'fall') this.drawPlayer(game.player);
+    this.drawDeadline(game);
     for (const it of game.items) {
       if (it.consumed) continue;
       // 持ち上げている物は、絵の手の上に乗るよう少し上に描く（位置の計算は変えない）
@@ -108,6 +109,7 @@ export class Renderer {
     const w = cw / this.dpr;
     const h = ch / this.dpr;
     this.drawSakeScreen(game, w, h);
+    this.drawDeadlineWarning(game, w, h);
     this.drawHud(game, w);
     if (input.touchMode) this.drawPad(input);
     else this.drawKeyHelp(w, h);
@@ -373,6 +375,83 @@ export class Renderer {
     }
   }
 
+  /** 締め切り：赤黒いうずの中に、針が速く回る時計。「締切」の札つき */
+  private drawDeadline(game: Game): void {
+    const pos = game.deadlinePos();
+    if (!pos) return;
+    const ctx = this.ctx;
+    const t = this.t;
+    const R = DEADLINE.radius + 6;
+    // まわりのにじみ
+    const glow = ctx.createRadialGradient(pos.x, pos.y, R * 0.6, pos.x, pos.y, R * 2.1);
+    glow.addColorStop(0, 'rgba(200,20,40,0.45)');
+    glow.addColorStop(1, 'rgba(200,20,40,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(pos.x - R * 2.2, pos.y - R * 2.2, R * 4.4, R * 4.4);
+    // ぎざぎざのうず
+    ctx.fillStyle = '#3a0a16';
+    ctx.beginPath();
+    const n = 18;
+    for (let i = 0; i <= n * 2; i++) {
+      const a = (i / (n * 2)) * Math.PI * 2 + t * 1.3;
+      const r = i % 2 === 0 ? R + 3 * Math.sin(t * 6 + i) : R - 6;
+      const x = pos.x + Math.cos(a) * r;
+      const y = pos.y + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.fill();
+    ctx.fillStyle = '#7a0f22';
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, R - 8, 0, Math.PI * 2);
+    ctx.fill();
+    // 時計
+    ctx.fillStyle = '#fbf3e8';
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y + 3, 13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#2a0a12';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#2a0a12';
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      ctx.fillRect(pos.x + Math.cos(a) * 10 - 0.5, pos.y + 3 + Math.sin(a) * 10 - 0.5, 1.5, 1.5);
+    }
+    const hand = (a: number, len: number, wdt: number, color: string) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = wdt;
+      ctx.beginPath();
+      ctx.moveTo(pos.x, pos.y + 3);
+      ctx.lineTo(pos.x + Math.cos(a) * len, pos.y + 3 + Math.sin(a) * len);
+      ctx.stroke();
+    };
+    hand(t * 0.8 - Math.PI / 2, 6, 2, '#2a0a12');
+    hand(t * 6 - Math.PI / 2, 9, 1.5, '#d42f2f');
+    // 「締切」の札
+    ctx.fillStyle = '#d42f2f';
+    ctx.fillRect(pos.x - 13, pos.y - R - 4, 26, 12);
+    ctx.fillStyle = '#fff';
+    ctx.font = `bold 9px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('締切', pos.x, pos.y - R + 2);
+  }
+
+  /** 締め切りが近いと、画面の端が赤く脈打つ */
+  private drawDeadlineWarning(game: Game, w: number, h: number): void {
+    if (game.phase !== 'play') return;
+    const d = game.deadlineDistance();
+    if (d > 150) return;
+    const k = (1 - d / 150) * (0.55 + 0.45 * Math.sin(this.t * 8));
+    const ctx = this.ctx;
+    const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.35, w / 2, h / 2, Math.max(w, h) * 0.7);
+    g.addColorStop(0, 'rgba(210,20,40,0)');
+    g.addColorStop(1, `rgba(210,20,40,${0.55 * k})`);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+  }
+
   private drawGoal(game: Game): void {
     const ctx = this.ctx;
     const g = game.goal;
@@ -397,7 +476,7 @@ export class Renderer {
     ctx.font = `bold 9px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('試験会場', g.x + g.w / 2, g.y - 17 + bob);
+    ctx.fillText(game.level.goalLabel ?? '試験会場', g.x + g.w / 2, g.y - 17 + bob);
   }
 
   private drawCoins(game: Game): void {
@@ -1570,6 +1649,18 @@ export class Renderer {
     // タイム
     ctx.fillStyle = '#fff';
     ctx.fillText(formatTime(game.time), x + 252, 23);
+    // 締め切りまでの残り時間
+    if (game.deadline) {
+      const left = game.deadlineLeft();
+      const blink = left < 30 && Math.floor(this.t * 4) % 2 === 0;
+      ctx.fillStyle = 'rgba(90,10,24,0.7)';
+      roundRect(ctx, x, 42, 112, 22, 6);
+      ctx.fillStyle = blink ? '#ffffff' : '#ff8a8a';
+      ctx.font = `bold 11px ${FONT}`;
+      ctx.fillText('締切まで', x + 8, 53);
+      ctx.font = `bold 13px ${FONT}`;
+      ctx.fillText(formatTime(Math.ceil(left * 10) / 10), x + 58, 53);
+    }
 
     // 右上のボタン
     this.hudButtons = [];
@@ -1727,6 +1818,21 @@ export class Renderer {
       ctx.strokeText(`リザルトで −${GRADING.creditsLostPerFall}単位`, w / 2, h / 2 + 4);
       ctx.fillStyle = '#ff9a9a';
       ctx.fillText(`リザルトで −${GRADING.creditsLostPerFall}単位`, w / 2, h / 2 + 4);
+    } else if (game.phase === 'overdue') {
+      const k = Math.min(1, game.phaseTime / 0.2);
+      ctx.fillStyle = `rgba(60,0,12,${0.6 * k})`;
+      ctx.fillRect(0, 0, w, h);
+      ctx.font = `bold ${Math.round(28 + 8 * (1 - k))}px ${FONT}`;
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = '#1a1626';
+      ctx.strokeText('締め切りオーバー！', w / 2, h / 2 - 30);
+      ctx.fillStyle = '#ff6a7a';
+      ctx.fillText('締め切りオーバー！', w / 2, h / 2 - 30);
+      ctx.font = `bold 16px ${FONT}`;
+      ctx.lineWidth = 5;
+      ctx.strokeText(`${game.level.name}をはじめからやり直し`, w / 2, h / 2 + 8);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(`${game.level.name}をはじめからやり直し`, w / 2, h / 2 + 8);
     } else if (game.phase === 'clear') {
       this.drawResult(game, w, h);
     }
@@ -2005,8 +2111,10 @@ export class Renderer {
 }
 
 export function formatTime(t: number): string {
-  const m = Math.floor(t / 60);
-  const s = t - m * 60;
+  // 先に 0.1 秒単位へ丸める（59.96 秒が「0:60.0」にならないように）
+  const tenths = Math.round(t * 10);
+  const m = Math.floor(tenths / 600);
+  const s = (tenths - m * 600) / 10;
   return `${m}:${s.toFixed(1).padStart(4, '0')}`;
 }
 

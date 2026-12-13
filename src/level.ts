@@ -55,6 +55,13 @@ export interface Level {
   entities: EntitySpec[];
   /** 過去問（つかんで投げる紙）に書く文字。省略すると「過去問」 */
   kakomonLabel?: string;
+  /** ゴールの建物の看板。省略すると「試験会場」 */
+  goalLabel?: string;
+  /**
+   * 締め切り：スタートの後ろから、道筋（マス単位の折れ線）に沿って迫ってくる。
+   * time 秒でちょうど道筋の終わり（ゴール）に着く速さ。触れたらステージを最初からやり直し
+   */
+  deadline?: { path: [number, number][]; time: number };
 }
 
 export function tileAt(level: Level, tx: number, ty: number): Tile {

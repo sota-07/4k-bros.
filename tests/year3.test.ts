@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Game, emptyInput } from '../src/game';
 import { TILE } from '../src/level';
 import { buildYear3 } from '../src/stages/year3';
-import { hopper, run, setupAt, stepper, withDodge } from './bot';
+import { hopper, run, setupAt, stepper } from './bot';
 
 const G = 52;
 const setup = (tx: number, groundTy = G) => setupAt(buildYear3, tx, groundTy);
@@ -10,13 +10,14 @@ const setup = (tx: number, groundTy = G) => setupAt(buildYear3, tx, groundTy);
 const zemiBusy = (g: Game) => g.projectiles.length > 0 || g.enemies.some((e) => e.kind === 'zemi' && e.alive && e.charge > 0);
 
 describe('3年ステージ', () => {
-  it('必修 3 枚、単位コイン 36 枚、酒 2 本。新しい敵はゼミ発表だけで、既存の敵と組み合わせる', () => {
+  it('必修 3 枚、単位コイン 36 枚、酒 2 本。新しい敵はゼミ発表だけで、既存の敵と組み合わせる（敵は 6 体）', () => {
     const g = new Game(buildYear3());
     expect(g.requiredTotal).toBe(3);
     expect(g.creditsTotal).toBe(36);
     expect(g.sakes).toHaveLength(2);
     const kinds = new Set(g.enemies.map((e) => e.kind));
-    expect(kinds).toEqual(new Set(['zemi', 'suima', 'smaho', 'bed']));
+    expect(kinds).toEqual(new Set(['zemi', 'suima', 'bed']));
+    expect(g.enemies).toHaveLength(6);
     // 寝坊の足場の上にも敵がいる
     expect(g.enemies.filter((e) => e.ride).length).toBeGreaterThanOrEqual(3);
     expect(g.level.kakomonLabel).toBe('エビデンス');
@@ -159,7 +160,7 @@ describe('3年ステージ', () => {
     expect(ok).toBe(true);
   });
 
-  it('C〜D：壁をよじ登り、睡魔を越えて、二度寝ベッドのあるたて穴を机づたいに登れる', () => {
+  it('C〜D：壁をよじ登り、たて穴を机づたいに登れる', () => {
     let ok = false;
     for (let w = 0; w <= 240 && !ok; w += 20) {
       for (let runUp = 40; runUp <= 80 && !ok; runUp += 20) {
@@ -195,38 +196,7 @@ describe('3年ステージ', () => {
     expect(ok).toBe(true);
   });
 
-  it('E：質問弾をよけながら近づき、メガビタでゼミ発表を論破できる', () => {
-    let ok = false;
-    for (let d = 100; d <= 160 && !ok; d += 20) {
-      const g = setup(113, 12);
-      const zemi = g.enemies.find((e) => e.kind === 'zemi' && e.baseX > 120 * TILE && e.baseX < 130 * TILE)!;
-      let st = 0;
-      run(g, 60 * 10, withDodge((g) => {
-        const p = g.player;
-        if (st === 0) {
-          if (p.carrying) {
-            st = 1;
-            return {};
-          }
-          const dx = 115.5 * TILE - (p.x + p.w / 2);
-          if (Math.abs(dx) > 3) return dx > 0 ? { right: true } : { left: true };
-          return { grab: true };
-        }
-        if (st === 1) {
-          if (zemi.x - (p.x + p.w) < d) {
-            st = 2;
-            return { grab: true };
-          }
-          return { right: true };
-        }
-        return { right: !zemi.alive };
-      }), (g) => g.player.x > 129 * TILE);
-      ok = !zemi.alive && g.hits === 0 && g.falls === 0 && g.player.x > 129 * TILE;
-    }
-    expect(ok).toBe(true);
-  });
-
-  it('E：寝坊の足場のゼミ発表を跳び越えながら必修 3 枚目を取り、睡魔もかわして渡れる', () => {
+  it('E：寝坊の足場のゼミ発表を跳び越えながら必修 3 枚目を取り、渡りきれる', () => {
     let ok = false;
     for (let w = 0; w <= 240 && !ok; w += 10) {
       const g = setup(129, 12);
@@ -259,10 +229,7 @@ describe('3年ステージ', () => {
     expect(ok).toBe(true);
   });
 
-  it('最後：スマホ頭と二度寝ベッドを跳び越えてゴールできる（中間地点ではスマホ頭に引き寄せられない）', () => {
-    const still = setup(153, 8);
-    run(still, 60 * 4, () => ({}));
-    expect(still.hits).toBe(0);
+  it('最後：二度寝ベッドを跳び越えてゴールできる', () => {
     let ok = false;
     for (let w = 0; w <= 180 && !ok; w += 15) {
       for (let runUp = 80; runUp <= 120 && !ok; runUp += 20) {
@@ -273,12 +240,5 @@ describe('3年ステージ', () => {
       }
     }
     expect(ok).toBe(true);
-  });
-
-  it('二度寝ベッドは 2 つ（たて穴の底とゴール前）、スマホ頭はゴール前に 1 体', () => {
-    const g = new Game(buildYear3());
-    expect(g.enemies.filter((e) => e.kind === 'bed')).toHaveLength(2);
-    expect(g.enemies.filter((e) => e.kind === 'smaho')).toHaveLength(1);
-    expect(g.enemies.filter((e) => e.kind === 'zemi')).toHaveLength(4);
   });
 });

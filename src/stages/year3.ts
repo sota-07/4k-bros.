@@ -1,5 +1,5 @@
 // 3 年ステージ：はじめは右へ、途中から上へも進んで、全体で右上のゴールを目指す
-// ・新しい敵はゼミ発表（近づくと質問弾を撃つ）だけ。睡魔・スマホ頭・二度寝ベッドと組み合わせる
+// ・新しい敵はゼミ発表（近づくと質問弾を撃つ）だけ。睡魔・二度寝ベッドと組み合わせる（敵は 6 体）
 // ・寝坊の足場の上にも敵がいる（足場が消えると敵も一緒に落ちる）
 // ・過去問のかわりに「エビデンス」を投げて論破する。酒は 2 本
 import { type Level, LevelBuilder, Tile } from '../level';
@@ -38,7 +38,6 @@ export function buildYear3(): Level {
   // ── B. 上へ 1：左右交互の足場を登る。てっぺんにゼミ発表 ──
   b.ground(34, 58, G);
   b.add({ kind: 'checkpoint', x: 35, y: G - 1 });
-  b.add({ kind: 'suima', x: 40, y: G - 1, minX: 37, maxX: 42 });
   b.credits([[38, G - 4], [41, G - 4], [45, G - 5]]);
   desk(44, 47, G - 3);
   ledge(50, 53, G - 6);
@@ -70,28 +69,24 @@ export function buildYear3(): Level {
   b.credits([[90, C - 4]]);
   b.fill(93, C - 10, 94, C - 2); // よじ登る壁（7 マス）
   b.credits([[92, C - 9]]);
-  // 壁の上では睡魔が行き来している
   ledge(95, 104, C - 10);
-  b.add({ kind: 'suima', x: 100, y: C - 11, minX: 99, maxX: 102 });
   b.credits([[97, C - 12], [101, C - 14]]);
 
-  // ── D. 上へ 2：机のたて穴を登る。底には二度寝ベッド ──
+  // ── D. 上へ 2：机のたて穴を登る ──
   const D = C - 10; // 24
   ledge(105, 112, D);
   b.fill(105, 6, 106, D - 5); // たて穴の左の壁（下は 4 マスあいていて入れる）
   b.fill(111, 12, 112, D - 1); // たて穴の右の壁（上から右へ乗り越える）
-  b.add({ kind: 'bed', x: 109, y: D - 1 });
   desk(107, 108, D - 3);
   desk(109, 110, D - 6);
   desk(107, 108, D - 9);
   b.credits([[110, D - 8], [108, D - 11], [111, D - 14], [112, D - 14]]);
 
-  // ── E. いちばん上を右へ：ゼミ発表、寝坊の足場にもゼミ発表と睡魔。最後にスマホ頭と二度寝ベッド ──
+  // ── E. いちばん上を右へ：寝坊の足場にゼミ発表。最後に二度寝ベッド ──
   ledge(113, 130, 12);
-  b.add({ kind: 'checkpoint', x: 113, y: 11 }); // ゼミ発表の射程の外
+  b.add({ kind: 'checkpoint', x: 113, y: 11 });
   b.add({ kind: 'item', item: 'megavita', x: 115, y: 11 });
   b.add({ kind: 'sake', x: 118, y: 11 });
-  b.add({ kind: 'zemi', x: 126, y: 11, minX: 124, maxX: 127 });
   b.credits([[117, 9], [121, 9], [126, 8]]);
   b.add({ kind: 'alarm', x: 132, y: 11, w: 2 });
   // 寝坊の足場の上のゼミ発表。必修 3 はその真上（跳び越えながら取る）
@@ -100,11 +95,9 @@ export function buildYear3(): Level {
   b.add({ kind: 'required', x: 140, y: 6 });
   b.add({ kind: 'alarm', x: 142, y: 10, w: 2 });
   b.add({ kind: 'alarm', x: 146, y: 9, w: 4 });
-  b.add({ kind: 'suima', x: 148, y: 8, minX: 146, maxX: 149 });
   b.credits([[133, 8], [136, 7], [151, 6]]);
   ledge(152, W - 1, 8);
-  b.add({ kind: 'checkpoint', x: 153, y: 7 }); // スマホ頭に引き寄せられない位置
-  b.add({ kind: 'smaho', x: 161, y: 7, minX: 160, maxX: 163 });
+  b.add({ kind: 'checkpoint', x: 153, y: 7 });
   b.add({ kind: 'bed', x: 166, y: 7 });
   b.credits([[156, 7], [161, 4], [164, 5], [169, 7]]);
   b.add({ kind: 'decor', decor: 'sakura', x: 170, y: 7 });

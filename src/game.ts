@@ -79,6 +79,18 @@ export const P = {
   sotsuronCharge: 0.55,
 };
 
+/** 締め切り：当たり判定の半径（px）と、「締め切りオーバー」を見せてからやり直すまでの時間 */
+export const DEADLINE = { radius: 28, overdueTime: 2.4 };
+
+/** 締め切りが通る道（px の折れ線）と、各点までの道のり */
+export interface DeadlineTrack {
+  pts: { x: number; y: number }[];
+  cum: number[];
+  total: number;
+  /** この秒数でゴールに着く */
+  time: number;
+}
+
 /** 酒：取ると虹色に光って運動神経がよくなり、そのあと酔って、最後に吐くかの抽選 */
 export const SAKE = {
   /** 光っている（運動神経がいい）時間 */
@@ -253,7 +265,7 @@ export interface Particle {
   text?: string;
 }
 
-export type Phase = 'intro' | 'play' | 'fall' | 'clear';
+export type Phase = 'intro' | 'play' | 'fall' | 'overdue' | 'clear';
 
 const INTRO_TIME = 1.8;
 const FALL_TIME = 0.8;
@@ -288,6 +300,8 @@ export interface ResultView {
 
 export class Game {
   phase: Phase = 'intro';
+  /** 締め切り（ないステージは null） */
+  readonly deadline: DeadlineTrack | null;
   phaseTime = 0;
   time = 0;
   /** 被弾と転落の記録（起きた順） */
@@ -314,6 +328,7 @@ export class Game {
 
   /** 抽選に使う乱数（テストでは固定の値を入れる） */
   constructor(readonly level: Level, private readonly rng: () => number = Math.random) {
+    this.deadline = level.deadline ? makeDeadlineTrack(level.deadline.path, level.deadline.time) : null;
     this.reset();
   }
 
@@ -466,8 +481,12 @@ export class Game {
         // 吹っ飛んでいる・吐いているあいだは操作できない
         if (p.hurt > 0 || p.vomiting > 0) this.updatePlayer(dt, emptyInput(), () => false);
         else this.updatePlayer(dt, input, pressed);
+        if (this.phase === 'play' && this.caughtByDeadline()) this.overdue();
         break;
       }
+      case 'overdue':
+        if (this.phaseTime > DEADLINE.overdueTime) this.reset();
+        break;
       case 'fall':
         if (this.phaseTime > FALL_TIME) this.respawnAfterFall();
         break;
@@ -902,6 +921,49 @@ export class Game {
     if (p.drunk <= 0) return 0;
     const t = this.time;
     return SAKE.sway * (Math.sin(t * 1.9) + 0.7 * Math.sin(t * 4.7 + 1)) / 1.7;
+  }
+
+  // ───────────── 締め切り ─────────────
+
+  /** 締め切りがいまいる場所（px） */
+  deadlinePos(): { x: number; y: number } | null {
+    const d = this.deadline;
+    if (!d) return null;
+    return pointAt(d, (d.total * Math.min(1, this.time / d.time)));
+  }
+
+  /** 締め切りがゴールに着くまでの残り秒数 */
+  deadlineLeft(): number {
+    return this.deadline ? Math.max(0, this.deadline.time - this.time) : Infinity;
+  }
+
+  /** 主人公と締め切りの距離（px）。締め切りがないステージは Infinity */
+  deadlineDistance(): number {
+    const pos = this.deadlinePos();
+    if (!pos) return Infinity;
+    const p = this.player;
+    return Math.hypot(p.x + p.w / 2 - pos.x, p.y + p.h / 2 - pos.y);
+  }
+
+  /** 締め切りに触れた、または時間切れ（締め切りがゴールに着いた） */
+  private caughtByDeadline(): boolean {
+    const d = this.deadline;
+    if (!d) return false;
+    if (this.time >= d.time) return true;
+    const pos = this.deadlinePos()!;
+    const p = this.player;
+    const nx = clamp(pos.x, p.x, p.x + p.w);
+    const ny = clamp(pos.y, p.y, p.y + p.h);
+    return Math.hypot(nx - pos.x, ny - pos.y) < DEADLINE.radius;
+  }
+
+  /** 締め切りに捕まった：少し見せてから、ステージを最初からやり直す */
+  private overdue(): void {
+    const p = this.player;
+    this.dropCarried();
+    this.shake = 0.4;
+    this.burst(p.x + p.w / 2, p.y + p.h / 2, 26, '#ff5a6a');
+    this.setPhase('overdue');
   }
 
   /** 穴・トゲ：チェックポイントに戻されて、被弾 2 回分 */
@@ -1389,6 +1451,27 @@ function makeEnemy(kind: EnemyKind, cx: number, bottom: number, minX: number, ma
   };
 }
 
+function makeDeadlineTrack(path: [number, number][], time: number): DeadlineTrack {
+  const pts = path.map(([tx, ty]) => ({ x: tx * TILE + TILE / 2, y: ty * TILE + TILE / 2 }));
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1]! + Math.hypot(pts[i]!.x - pts[i - 1]!.x, pts[i]!.y - pts[i - 1]!.y));
+  return { pts, cum, total: cum[cum.length - 1]!, time };
+}
+
+/** 道のり s の地点 */
+function pointAt(d: DeadlineTrack, s: number): { x: number; y: number } {
+  for (let i = 1; i < d.pts.length; i++) {
+    if (s <= d.cum[i]! || i === d.pts.length - 1) {
+      const a = d.pts[i - 1]!;
+      const b = d.pts[i]!;
+      const len = d.cum[i]! - d.cum[i - 1]!;
+      const t = len > 0 ? clamp((s - d.cum[i - 1]!) / len, 0, 1) : 0;
+      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+    }
+  }
+  return { ...d.pts[0]! };
+}
+
 /** 敵の当たり判定（x は中心、y は足元） */
 export function enemyBox(e: Enemy): Rect {
   return { x: e.x - e.w / 2, y: e.y - e.h, w: e.w, h: e.h };
@@ -1415,4 +1498,8 @@ function shrink(r: Rect, n: number): Rect {
 
 function approach(v: number, target: number, step: number): number {
   return v < target ? Math.min(v + step, target) : Math.max(v - step, target);
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
 }
