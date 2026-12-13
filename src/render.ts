@@ -1,6 +1,6 @@
 // 描画まわり。ゲームの状態（Game）を読むだけで、書き換えない。
 import { type AlarmPlatform, DEADLINE, type Enemy, type Game, type Item, type Player, P, SAKE } from './game';
-import { GRADING, formatGpa, round2 } from './grading';
+import { GRADING, PROMOTION, formatGpa, round2 } from './grading';
 import { type ButtonId, BUTTON_LABEL, type Input } from './input';
 import { type DecorKind, TILE, Tile, isSolidTile, tileAt } from './level';
 import type { StageSelect } from './select';
@@ -1525,20 +1525,24 @@ export class Renderer {
     ctx.textBaseline = 'middle';
 
     // タイトル
-    const titleY = Math.max(30, h * 0.12);
-    ctx.font = `bold 26px ${FONT}`;
+    const compact = h < 440;
+    const titleY = Math.max(24, h * 0.1);
+    ctx.font = `bold ${compact ? 22 : 26}px ${FONT}`;
     ctx.lineWidth = 6;
     ctx.strokeStyle = '#16142a';
     ctx.strokeText('単位ぶっとび君', w / 2, titleY);
     ctx.fillStyle = '#ffcf33';
     ctx.fillText('単位ぶっとび君', w / 2, titleY);
-    ctx.font = `bold 13px ${FONT}`;
+    ctx.font = `bold 12px ${FONT}`;
     ctx.fillStyle = '#ffffff';
-    const cg = cumulativeGpa(sel.progress);
-    ctx.fillText(
-      cg === null ? 'ステージをえらぶ' : `合計 ${totalCredits(sel.progress)}単位 ・ 通算GPA ${formatGpa(cg)}`,
-      w / 2, titleY + 26,
-    );
+    ctx.fillText('ステージをえらぶ', w / 2, titleY + (compact ? 20 : 24));
+
+    // 通算 GPA・合計単位パネル（未履修でも常時表示）
+    const panelW = Math.min(390, w - 32);
+    const panelH = compact ? 38 : 46;
+    const panelX = w / 2 - panelW / 2;
+    const panelY = titleY + (compact ? 32 : 38);
+    this.drawSelectGpaPanel(sel, panelX, panelY, panelW, panelH);
 
     // カード
     const left = this.safe.left + 16;
@@ -1546,10 +1550,12 @@ export class Renderer {
     const n = STAGES.length;
     const gap = 10;
     const cardW = Math.min(124, (right - left - gap * (n - 1)) / n);
-    const cardH = Math.min(150, h * 0.46);
+    const heroSpace = compact ? 68 : 78;
+    const maxCardH = Math.max(106, h - (panelY + panelH + heroSpace) - 38);
+    const cardH = Math.min(150, h * 0.44, maxCardH);
     const totalW = cardW * n + gap * (n - 1);
     const x0 = (left + right) / 2 - totalW / 2;
-    const y0 = h * 0.52 - cardH / 2 + 8;
+    const y0 = Math.max(panelY + panelH + heroSpace, h * 0.55 - cardH / 2 + 6);
     this.selectCards = [];
     STAGES.forEach((stage, i) => {
       const selected = i === sel.cursor;
@@ -1640,6 +1646,73 @@ export class Renderer {
       ctx.fillText(touch ? 'カードをタップしてスタート' : '← → でえらぶ ／ Space・A で決定', w / 2, Math.min(h - 18, y0 + cardH + 24));
     }
     ctx.restore();
+  }
+
+  /** ステージ選択画面の通算GPA・合計単位パネル */
+  private drawSelectGpaPanel(sel: StageSelect, x: number, y: number, w: number, h: number): void {
+    const ctx = this.ctx;
+    const cg = cumulativeGpa(sel.progress);
+    const credits = totalCredits(sel.progress);
+
+    // 外枠＋成績表風の紙
+    ctx.fillStyle = 'rgba(22,20,42,0.85)';
+    roundRect(ctx, x - 3, y - 3, w + 6, h + 6, 12);
+    ctx.fillStyle = '#fbf8ee';
+    roundRect(ctx, x, y, w, h, 9);
+    // 左端の紺帯
+    ctx.fillStyle = '#2c5f8a';
+    ctx.beginPath();
+    ctx.roundRect(x, y, 8, h, [9, 0, 0, 9]);
+    ctx.fill();
+
+    const divX = x + Math.round(w * 0.62);
+
+    // 左：通算GPA（数値＋4.0ゲージ）
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#6b6b78';
+    ctx.font = `bold 10px ${FONT}`;
+    ctx.fillText('通算 GPA', x + 18, y + h * 0.28);
+
+    const gpaText = cg === null ? '--' : formatGpa(cg);
+    ctx.fillStyle = cg === null ? '#8a8598' : cg >= 3 ? '#c0392b' : cg >= 2 ? '#2a2a33' : '#6b6b78';
+    ctx.font = `bold ${h < 42 ? 18 : 22}px ${FONT}`;
+    ctx.fillText(gpaText, x + 18, y + h * 0.68);
+
+    // 4.00 メーター
+    const barX = x + 84;
+    const barW = Math.max(48, divX - barX - 14);
+    const barH = 8;
+    const barY = y + h * 0.68 - barH / 2;
+    ctx.fillStyle = '#e4dfd0';
+    roundRect(ctx, barX, barY, barW, barH, 4);
+    if (cg !== null && cg > 0) {
+      const ratio = clamp(cg / GRADING.gpaMax, 0, 1);
+      ctx.fillStyle = cg >= 3 ? '#d9483b' : cg >= 2 ? '#2c7bb6' : '#8a8598';
+      roundRect(ctx, barX, barY, Math.max(barH, barW * ratio), barH, 4);
+    }
+    ctx.fillStyle = '#8a8598';
+    ctx.font = `bold 10px ${FONT}`;
+    ctx.fillText(`/ ${formatGpa(GRADING.gpaMax)}`, barX, y + h * 0.28);
+
+    // 区切り線
+    ctx.fillStyle = '#ddd7c5';
+    ctx.fillRect(divX, y + 7, 1.5, h - 14);
+
+    // 右：合計単位
+    const rx = divX + 14;
+    ctx.fillStyle = '#6b6b78';
+    ctx.font = `bold 10px ${FONT}`;
+    ctx.fillText(sel.progress.graduated ? '合計単位（卒業）' : '合計単位', rx, y + h * 0.28);
+    ctx.fillStyle = credits > 0 ? '#2f5d8a' : '#8a8598';
+    ctx.font = `bold ${h < 42 ? 16 : 19}px ${FONT}`;
+    ctx.fillText(`${credits}`, rx, y + h * 0.68);
+    const numW = ctx.measureText(`${credits}`).width;
+    ctx.fillStyle = '#6b6b78';
+    ctx.font = `bold 11px ${FONT}`;
+    ctx.fillText(` / ${PROMOTION.graduateCredits}`, rx + numW, y + h * 0.7);
+
+    ctx.textAlign = 'center';
   }
 
   private drawLock(cx: number, cy: number): void {
