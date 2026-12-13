@@ -2461,20 +2461,21 @@ export class Renderer {
     let dx = 0;
     let hop = 0;
     let swayDir: -1 | 0 | 1 = 0;
-    /** 足元を中心に体ごと傾ける角度（ゆらゆらダンス用） */
+    /** 足元を中心に体ごと傾ける角度（横揺れダンス用） */
     let tilt = 0;
     if (flinch) {
       pose = 'jump';
       dx = -4;
       hop = 7;
     } else if (mode !== 'blown' && dance === 2) {
-      // ゆらゆらダンス：両腕を頭の上で V 字に上げたまま、体ごと左右にゆっくり大きく揺れる。1 拍ごとに軽く沈む
-      pose = 'swayUp';
-      const sw = Math.sin((phase / 2) * Math.PI);
-      tilt = sw * 0.2;
-      dx = sw * stepAmp * 0.6;
-      hop = -Math.abs(Math.sin(phase * Math.PI)) * 1.5 + 1.5;
-      swayDir = Math.abs(sw) > 0.9 ? (sw > 0 ? 1 : -1) : 0;
+      // 横揺れダンス：足を大きく横に開いたまま、体重を左右に移して揺れる。
+      // 片腕を斜め上・もう片腕を真横 → 両腕を広げて真ん中 → 反対側 → 真ん中
+      const side = beat === 0 ? -1 : beat === 2 ? 1 : 0;
+      pose = side < 0 ? 'wideHit' : side > 0 ? 'wideHit2' : 'wideMid';
+      swayDir = side as -1 | 0 | 1;
+      dx = Math.sin((phase / 2) * Math.PI + Math.PI) * stepAmp * 0.8;
+      hop = -Math.abs(Math.cos(phase * Math.PI)) * 2 + 2; // 拍ごとにひざで小さく沈む
+      tilt = (dx / stepAmp) * 0.06;
     } else if (mode !== 'blown' && dance === 0) {
       // キレのあるダンス。片腕を斜め上へ突き上げて腰を落とす → 腕を交差 → 反対側へ → 腕を交差
       // 拍の頭で「ビシッ」と決めて少し沈み、間のコマで小さく跳ねる

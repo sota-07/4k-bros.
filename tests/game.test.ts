@@ -31,7 +31,7 @@ describe('ドット絵', () => {
 
   it('地面に立つポーズは、どれも足元が同じ行にある（走っても浮かない）', () => {
     const feet = lowestFilledRow('stand');
-    for (const pose of ['idle2', 'run1', 'run2', 'run3', 'run4', 'carry', 'carryRun', 'danceMid', 'dance1', 'dance2', 'shuffleHit', 'shuffleHit2', 'shuffleLow', 'swayUp'] as const) {
+    for (const pose of ['idle2', 'run1', 'run2', 'run3', 'run4', 'carry', 'carryRun', 'danceMid', 'dance1', 'dance2', 'shuffleHit', 'shuffleHit2', 'shuffleLow', 'wideHit', 'wideHit2', 'wideMid'] as const) {
       expect(lowestFilledRow(pose), pose).toBe(feet);
     }
   });
