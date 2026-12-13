@@ -1,6 +1,6 @@
 // 2 年ステージ（仮）：1 年の仕掛けを組み合わせて、1.5 倍くらいむずかしくしたもの
-// ・寝坊の足場の間が広い／二度寝ふとんの上に寝坊の足場／睡魔が 2 体の長い通路
-// ・スマホ頭のそばに広い谷／最後は睡魔
+// ・寝坊の足場の間が広い／寝坊の足場だけで渡る谷／睡魔が 2 体の長い通路
+// ・スマホ頭のそばに広い谷／最後は睡魔と、二度寝ベッドのあいだの必修
 // ・酒が 5 本（スタート直後と、速くなると得をする場所の手前）
 import { type Level, LevelBuilder, Tile } from '../level';
 
@@ -42,15 +42,20 @@ export function buildYear2(): Level {
   b.credits([[56, G - 2], [60, G - 2], [64, G - 2], [52, 11], [52, 9], [58, 8]]);
   b.add({ kind: 'decor', decor: 'board', x: 73, y: G - 1 });
 
-  // ── D. 二度寝ふとんの上に寝坊の足場 ──
-  b.ground(76, 104, G);
+  // ── D. 寝坊の足場だけで渡る谷（低い足場を足して手助け） ──
+  b.ground(76, 79, G);
   b.add({ kind: 'checkpoint', x: 77, y: G - 1 });
-  b.fill(80, G, 100, G, Tile.Futon);
+  b.ground(80, 100, 22).fill(80, 21, 100, 21, Tile.Spike);
+  b.add({ kind: 'alarm', x: 81, y: G - 2, w: 1 });
   b.add({ kind: 'alarm', x: 83, y: G - 3, w: 2 });
+  b.add({ kind: 'alarm', x: 86, y: G - 2, w: 1 });
   b.add({ kind: 'alarm', x: 88, y: G - 4, w: 2 });
+  b.add({ kind: 'alarm', x: 91, y: G - 2, w: 1 });
   b.add({ kind: 'alarm', x: 93, y: G - 3, w: 2 });
+  b.add({ kind: 'alarm', x: 95, y: G - 2, w: 1 });
   b.add({ kind: 'alarm', x: 97, y: G - 4, w: 2 });
-  b.credits([[84, G - 5], [89, G - 6], [94, G - 5], [98, G - 6], [81, G - 1], [91, G - 1]]);
+  b.credits([[84, G - 5], [89, G - 6], [94, G - 5], [98, G - 6], [86, G - 4], [91, G - 4]]);
+  b.ground(101, 104, G);
 
   // ── E. スマホ頭のそばに広い谷 ──
   b.add({ kind: 'checkpoint', x: 103, y: G - 1 });
@@ -61,8 +66,7 @@ export function buildYear2(): Level {
   b.ground(119, 124, 22).fill(119, 21, 124, 21, Tile.Spike);
   b.ground(125, 141, G);
   b.add({ kind: 'smaho', x: 131, y: G - 1, minX: 128, maxX: 135 });
-  b.add({ kind: 'required', x: 122, y: G - 5 });
-  b.credits([[108, G - 1], [110, G - 1], [120, G - 3], [124, G - 3], [127, G - 1], [138, G - 1]]);
+  b.credits([[122, G - 5], [108, G - 1], [110, G - 1], [120, G - 3], [124, G - 3], [127, G - 1], [138, G - 1]]);
 
   // ── F. 寝坊の足場の連続（間が広い） ──
   b.add({ kind: 'checkpoint', x: 140, y: G - 1 });
@@ -76,11 +80,15 @@ export function buildYear2(): Level {
   b.add({ kind: 'alarm', x: 168, y: G - 2, w: 2 });
   b.credits([[145, G - 4], [150, G - 6], [155, G - 5], [160, G - 7], [165, G - 5]]);
 
-  // ── G. 試験会場へ：睡魔 ──
+  // ── G. 試験会場へ：睡魔と、二度寝ベッドのあいだの必修 ──
   b.ground(172, W - 1, G);
   b.add({ kind: 'suima', x: 180, y: G - 1, minX: 176, maxX: 184 });
-  b.add({ kind: 'decor', decor: 'sakura', x: 196, y: G - 1 });
-  b.credits([[175, G - 1], [186, G - 1], [198, G - 1]]);
+  b.add({ kind: 'bed', x: 187, y: G - 1 });
+  b.add({ kind: 'required', x: 190, y: G - 1 });
+  b.add({ kind: 'bed', x: 192, y: G - 1 });
+  b.credits([[175, G - 1], [195, G - 1]]);
+  b.add({ kind: 'bed', x: 197, y: G - 1 });
+  b.add({ kind: 'decor', decor: 'sakura', x: 200, y: G - 1 });
   b.add({ kind: 'goal', x: 203, y: G - 1 });
 
   return {

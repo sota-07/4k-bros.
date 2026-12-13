@@ -55,10 +55,6 @@ export const P = {
   hurtTime: 0.35,
   /** 被弾後の無敵時間 */
   invulnTime: 1.5,
-  /** 二度寝ふとんの上：速さ・ジャンプの倍率と、被弾するまでの時間 */
-  futonSpeedMul: 0.5,
-  futonJumpMul: 0.6,
-  futonHitTime: 1.6,
   /** スマホ頭の引き寄せ */
   pullRange: 110,
   /** 引き寄せの強さ（何もしないとこの速さでスマホ頭へ流される） */
@@ -128,9 +124,6 @@ export interface Player extends Body {
   hurt: number;
   /** 無敵の残り時間（点滅） */
   invuln: number;
-  /** 二度寝ふとんの上にいるか / 続けて乗っている時間 */
-  onFuton: boolean;
-  futonTime: number;
   /** 引き寄せているスマホ頭（演出用） */
   pulledBy: Enemy | null;
   /** アニメーション用 */
@@ -153,7 +146,7 @@ export interface Item extends Body {
 }
 
 export interface Enemy {
-  kind: 'suima' | 'smaho';
+  kind: 'suima' | 'smaho' | 'bed';
   x: number;
   y: number;
   w: number;
@@ -320,6 +313,10 @@ export class Game {
         case 'suima':
           this.enemies.push(makeEnemy('suima', px + TILE / 2, py + TILE, e.minX * TILE, (e.maxX + 1) * TILE));
           break;
+        case 'bed':
+          // x は左端のマス。2 マス幅の真ん中に置く
+          this.enemies.push(makeEnemy('bed', px + TILE, py + TILE, px, px + TILE * 2));
+          break;
         case 'sake':
           this.sakes.push({ x: px + TILE / 2, y: py + TILE / 2, taken: false });
           break;
@@ -340,7 +337,7 @@ export class Game {
       facing: 1, onGround: false, coyote: 0, jumpBuffer: 0, varJump: false,
       canDash: true, dashTimer: 0, dashDirX: 0, dashDirY: 0, wallLock: 0,
       climbing: false, grabCooldown: 0, stamina: P.stamina, wallSliding: false,
-      carrying: null, hurt: 0, invuln: 0, onFuton: false, futonTime: 0, pulledBy: null, runTime: 0,
+      carrying: null, hurt: 0, invuln: 0, pulledBy: null, runTime: 0,
       buzz: 0, drunk: 0, vomitChance: SAKE.vomitChance, vomiting: 0,
     };
   }
@@ -443,19 +440,6 @@ export class Game {
     const my = (input.down ? 1 : 0) - (input.up ? 1 : 0);
 
     p.onGround = this.isOnGround(p);
-    // ── 二度寝ふとん ──
-    p.onFuton = p.onGround && this.futonUnder(p);
-    if (p.onFuton && p.invuln <= 0) {
-      p.futonTime += dt;
-      if (Math.random() < 0.05) this.particles.push({ x: p.x + p.w / 2 + 6, y: p.y - 4, vx: 10, vy: -25, life: 1, maxLife: 1, color: '#cfd8ff', size: 0, gravity: 0, text: 'z' });
-      if (p.futonTime >= P.futonHitTime) {
-        p.futonTime = 0;
-        this.takeHit(null);
-        return;
-      }
-    } else if (!p.onFuton) {
-      p.futonTime = Math.max(0, p.futonTime - dt * 2);
-    }
     if (p.onGround) {
       p.coyote = P.coyote;
       p.stamina = P.stamina;
@@ -534,7 +518,7 @@ export class Game {
       this.updateClimb(p, dt, my, mx, touchDir);
     } else {
       // ── 横移動 ──
-      const run = P.run * (p.onFuton ? P.futonSpeedMul : 1) * this.sakeSpeedMul(p);
+      const run = P.run * this.sakeSpeedMul(p);
       const target = mx * run + this.pullDrift(p) + this.drunkSway(p);
       let accel = p.onGround ? P.groundAccel : P.airAccel;
       if (p.wallLock > 0) accel *= 0.25;
@@ -649,7 +633,7 @@ export class Game {
   private doJump(p: Player): void {
     p.jumpBuffer = 0;
     p.coyote = 0;
-    p.vy = -P.jump * (p.carrying ? P.carryJumpMul : 1) * (p.onFuton ? P.futonJumpMul : 1) * (p.buzz > 0 ? SAKE.jumpMul : 1);
+    p.vy = -P.jump * (p.carrying ? P.carryJumpMul : 1) * (p.buzz > 0 ? SAKE.jumpMul : 1);
     p.varJump = true;
     p.onGround = false;
     p.grabCooldown = P.grabCooldown;
@@ -756,10 +740,10 @@ export class Game {
   }
 
   /** 敵に当たった：吹っ飛んで被弾回数 +1（死なない） */
-  private takeHit(e: Enemy | null): void {
+  private takeHit(e: Enemy): void {
     const p = this.player;
     this.penalties.push('hit');
-    const dir = e ? (p.x + p.w / 2 < e.x ? -1 : 1) : -p.facing;
+    const dir = p.x + p.w / 2 < e.x ? -1 : 1;
     p.vx = dir * P.hurtKnockX;
     p.vy = -P.hurtKnockY;
     p.remX = p.remY = 0;
@@ -771,7 +755,28 @@ export class Game {
     this.dropCarried();
     this.shake = 0.25;
     this.scatterCredits(p.x + p.w / 2, p.y + p.h / 2, 5);
-    this.popText(p.x + p.w / 2, p.y - 10, e ? `被弾！ ×${this.hits}` : '二度寝…！', '#ff8a8a');
+    if (e.kind === 'bed') {
+      // 二度寝ベッド：触ったら爆発して消える
+      this.explodeBed(e);
+      this.popText(e.x, e.y - e.h - 8, '二度寝！', '#ff8a8a');
+    } else {
+      this.popText(p.x + p.w / 2, p.y - 10, `被弾！ ×${this.hits}`, '#ff8a8a');
+    }
+  }
+
+  /** 二度寝ベッドが爆発する（演出だけ。消えるのは e.alive） */
+  private explodeBed(e: Enemy): void {
+    e.alive = false;
+    this.shake = Math.max(this.shake, 0.35);
+    const cx = e.x;
+    const cy = e.y - e.h / 2;
+    this.burst(cx, cy, 22, '#ffb347');
+    this.burst(cx, cy, 14, '#ff5a3a');
+    this.burst(cx, cy, 10, '#fff3c4');
+    for (let i = 0; i < 8; i++) {
+      const a = Math.random() * Math.PI * 2;
+      this.particles.push({ x: cx, y: cy, vx: Math.cos(a) * 40, vy: Math.sin(a) * 40 - 30, life: 0.9, maxLife: 0.9, color: 'rgba(90,90,100,0.8)', size: 5, gravity: -20 });
+    }
   }
 
   // ───────────── 酒 ─────────────
@@ -926,6 +931,14 @@ export class Game {
       if (it.thrown) {
         for (const e of this.enemies) {
           if (e.alive && overlap(it, enemyBox(e))) {
+            if (e.kind === 'bed') {
+              // ベッドは投げた物でも爆発する（被弾しない）
+              this.explodeBed(e);
+              it.vx = -it.vx * 0.4;
+              it.vy = -140;
+              this.popText(e.x, e.y - e.h - 8, 'ドカン！', '#ffffff');
+              break;
+            }
             e.alive = false;
             it.vx = -it.vx * 0.4;
             it.vy = -140;
@@ -955,7 +968,7 @@ export class Game {
   private updateEnemies(dt: number): void {
     for (const e of this.enemies) {
       e.t += dt;
-      if (!e.alive) continue;
+      if (!e.alive || e.kind === 'bed') continue;
       e.x += e.dir * (e.kind === 'smaho' ? 26 : 22) * dt;
       if (e.x + e.w / 2 > e.maxX) {
         e.x = e.maxX - e.w / 2;
@@ -1007,17 +1020,6 @@ export class Game {
       p.pulledBy = e;
     }
     return drift;
-  }
-
-  /** 足元が二度寝ふとんか */
-  private futonUnder(b: Body): boolean {
-    const bottom = b.y + b.h;
-    if (bottom % TILE !== 0) return false;
-    const ty = bottom / TILE;
-    const tx0 = Math.floor(b.x / TILE);
-    const tx1 = Math.floor((b.x + b.w - 1) / TILE);
-    for (let tx = tx0; tx <= tx1; tx++) if (tileAt(this.level, tx, ty) === Tile.Futon) return true;
-    return false;
   }
 
   private updatePlatforms(dt: number): void {
@@ -1127,8 +1129,8 @@ export class Game {
 }
 
 function makeEnemy(kind: Enemy['kind'], cx: number, bottom: number, minX: number, maxX: number): Enemy {
-  const w = kind === 'suima' ? 24 : 14;
-  const h = kind === 'suima' ? 28 : 30;
+  const w = kind === 'suima' ? 24 : kind === 'bed' ? 34 : 14;
+  const h = kind === 'suima' ? 28 : kind === 'bed' ? 15 : 30;
   return { kind, x: cx, y: bottom, w, h, baseX: cx, baseY: bottom, minX, maxX, dir: -1, alive: true, t: 0 };
 }
 

@@ -71,32 +71,24 @@ describe('1年ステージ', () => {
     p.x = 50 * TILE - p.w; // 天井のかたまりの左の壁の真下
     let onTop = false;
     run(g, 60 * 7, (_g, f) => {
-      if (p.onGround && p.y + p.h === 10 * TILE) onTop = true;
+      if (p.onGround && p.y + p.h === (G - 5) * TILE) onTop = true;
       return { jump: f < 20, grab: !onTop && f > 8, up: !onTop && f > 8, right: onTop || f > 8 };
     }, (g) => g.requiredTaken > 0);
     expect(g.requiredTaken).toBe(1);
     expect(g.hits).toBe(0);
   });
 
-  it('二度寝ふとん：乗ったままだと一定時間ごとに被弾し、動きも遅い', () => {
-    const g = setup(74);
-    run(g, 60, () => ({}));
-    expect(g.player.onFuton).toBe(true);
-    expect(g.hits).toBe(0);
-    run(g, 60, () => ({}));
-    expect(g.hits).toBe(1);
-    const g2 = setup(69);
-    run(g2, 30, () => ({ right: true }));
-    const slow = g2.player.vx;
-    expect(slow).toBeLessThanOrEqual(P.run * P.futonSpeedMul + 1);
+  it('机づたいに谷を越えられる（必修 2 枚目も取れる）', () => {
+    const g = setup(64);
+    run(g, 60 * 6, hopper([71.5, 74, 77.5, 84], 40), (g) => g.player.x > 84 * TILE);
+    expect(g.player.x).toBeGreaterThan(84 * TILE);
+    expect(g.falls).toBe(0);
+    expect(g.requiredTaken).toBe(1);
   });
 
-  it('二度寝ふとんは、机づたいに越えれば被弾しない（必修 2 枚目も取れる）', () => {
-    const g = setup(64);
-    run(g, 60 * 6, hopper([71.5, 77.5, 84], 74), (g) => g.player.x > 84 * TILE);
-    expect(g.player.x).toBeGreaterThan(84 * TILE);
-    expect(g.hits).toBe(0);
-    expect(g.requiredTaken).toBe(1);
+  it('必修コインは、どれも地面から 6 マス以内の高さにある', () => {
+    const g = new Game(buildYear1());
+    for (const c of g.coins.filter((c) => c.required)) expect(G * TILE - c.y).toBeLessThan(6.6 * TILE);
   });
 
   it('スマホ頭：止まっていると引き寄せられて被弾する', () => {

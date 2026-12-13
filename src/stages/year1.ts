@@ -1,5 +1,5 @@
 // 1 年ステージ：春のキャンパス
-// 新しい要素：寝坊の足場・睡魔とドリンク（エナジー / メガビタ）・二度寝ふとん・スマホ頭（引き寄せ）
+// 新しい要素：寝坊の足場・睡魔とドリンク（エナジー / メガビタ）・スマホ頭（引き寄せ）
 import { type Level, LevelBuilder, Tile } from '../level';
 
 export function buildYear1(): Level {
@@ -34,20 +34,24 @@ export function buildYear1(): Level {
   b.ground(41, 63, G);
   b.add({ kind: 'checkpoint', x: 43, y: G - 1 });
   b.add({ kind: 'item', item: 'energy', x: 46, y: G - 1 });
-  b.fill(50, 10, 60, G - 4); // 天井のかたまり（通路の高さ 3 マス）
+  b.fill(50, G - 5, 60, G - 4); // 天井のかたまり（通路の高さ 3 マス。上に乗れる）
   b.add({ kind: 'suima', x: 56, y: G - 1, minX: 51, maxX: 59 });
-  b.add({ kind: 'required', x: 55, y: 8 });
-  b.credits([[52, G - 2], [56, G - 2], [49, 12], [49, 10], [53, 9], [57, 9]]);
+  b.add({ kind: 'required', x: 55, y: G - 6 });
+  b.credits([[52, G - 2], [56, G - 2], [49, G - 3], [49, G - 5], [53, G - 6], [57, G - 6]]);
   b.add({ kind: 'decor', decor: 'board', x: 62, y: G - 1 });
 
-  // ── D. 二度寝ふとん：机づたいに越えるか、ふとんを急いで抜ける ──
-  b.ground(64, 90, G);
+  // ── D. 机づたいに谷を越える（あいだは寝坊の足場で手助け） ──
+  b.ground(64, 67, G);
   b.add({ kind: 'checkpoint', x: 65, y: G - 1 });
-  b.fill(68, G, 81, G, Tile.Futon);
+  b.ground(68, 81, 22).fill(68, 21, 81, 21, Tile.Spike);
   b.fill(70, G - 3, 72, G - 3, Tile.OneWay);
   b.fill(76, G - 4, 78, G - 4, Tile.OneWay);
-  b.add({ kind: 'required', x: 74, y: G - 6 });
-  b.credits([...row(69, 81, G - 1, 6), [71, G - 5], [77, G - 6]]);
+  b.add({ kind: 'alarm', x: 68, y: G - 2, w: 1 });
+  b.add({ kind: 'alarm', x: 73, y: G - 2, w: 2 });
+  b.add({ kind: 'alarm', x: 80, y: G - 2, w: 1 });
+  b.add({ kind: 'required', x: 74, y: G - 3 });
+  b.credits([[69, G - 4], [75, G - 5], [80, G - 4], [71, G - 5], [77, G - 6]]);
+  b.ground(82, 90, G);
   b.add({ kind: 'decor', decor: 'bike', x: 86, y: G - 1 });
 
   // ── E. スマホ頭：近づくと引き寄せられる。メガビタは山なりに飛ぶ ──
@@ -70,7 +74,7 @@ export function buildYear1(): Level {
   b.add({ kind: 'alarm', x: 135, y: G - 4, w: 2 });
   b.add({ kind: 'alarm', x: 139, y: G - 3, w: 2 });
   b.add({ kind: 'alarm', x: 143, y: G - 2, w: 2 });
-  b.add({ kind: 'required', x: 136, y: G - 8 });
+  b.add({ kind: 'required', x: 136, y: G - 6 });
   b.credits([[128, G - 4], [132, G - 5], [140, G - 5], [144, G - 4]]);
 
   // ── G. 試験会場へ ──
