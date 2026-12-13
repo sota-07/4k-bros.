@@ -1,6 +1,6 @@
 // 4 年が終わったあとの「就活の面接」シーン（DOM を使わない。描画は render.ts）
 // ・卒業できてもできなくても、4 年をクリアしたら流れる
-// ・あいさつ → 単位 → GPA の順に聞かれて、成績が低いほどボコボコに言われる
+// ・あいさつ → GPA → 念のため単位 の順に聞かれて、成績が低いほどボコボコに言われる
 // ・最後に「内定」か「お祈り」が出て、おしまい
 import { type InputState } from './game';
 import { PROMOTION, formatGpa } from './grading';
@@ -52,25 +52,10 @@ export function interviewScript(s: InterviewStats): Script {
     { who: 'boss', text: 'では、簡単に自己紹介をお願いします。' },
     { who: 'hero', text: '単位を取るために走り回ってきました、\nシャー・シンです！' },
     { who: 'boss', text: 'ほう、元気がいいですね。では、成績を確認させてください。', mood: 'happy' },
-    { who: 'boss', text: '取得単位は、何単位ですか？' },
-    { who: 'hero', text: c >= need ? `${c}単位です！` : `……${c}単位、です。` },
   ];
 
-  // 単位へのひとこと
-  if (c >= need) {
-    L.push({ who: 'boss', text: `卒業に必要な${need}単位はクリア。いいですね。`, mood: 'happy' });
-  } else if (c >= 100) {
-    L.push({ who: 'boss', text: `${c}単位？ 卒業には${need}単位いりますよね？`, mood: 'sweat' });
-  } else if (c >= 60) {
-    L.push({ who: 'boss', text: `${c}単位！？ 卒業まであと${need - c}単位もあるじゃないですか！`, mood: 'shock', shake: true });
-  } else {
-    L.push({ who: 'boss', text: `${c}単位！！？？`, mood: 'shock', shake: true, big: true });
-    L.push({ who: 'boss', text: '4年間、いったい何をしてたんですか！？', mood: 'angry' });
-  }
-  if (!s.requiredOk) L.push({ who: 'boss', text: 'しかも、4年の必修まで落としてますよね？', mood: 'angry' });
-
   // GPA
-  L.push({ who: 'boss', text: 'では、GPAは？', mood: s.gpa >= 2.5 && c >= need ? 'normal' : 'sweat' });
+  L.push({ who: 'boss', text: 'まず、GPAはいくつですか？' });
   L.push({ who: 'hero', text: s.gpa >= 2.5 ? `${g}です！` : `……${g}、です……。` });
   if (s.gpa >= 3.5) {
     L.push({ who: 'boss', text: `${g}！？ すばらしい！ 学年トップクラスじゃないですか！`, mood: 'happy', big: true });
@@ -90,6 +75,21 @@ export function interviewScript(s: InterviewStats): Script {
     L.push({ who: 'hero', text: '睡魔とスマホに勝てなくて……' });
     L.push({ who: 'boss', text: 'よくその成績で面接に来ましたね！？', mood: 'angry', shake: true });
   }
+
+  // 念のため単位
+  L.push({ who: 'boss', text: '念のため、取得単位数も教えてもらえますか？', mood: s.gpa >= 2.5 ? 'normal' : 'sweat' });
+  L.push({ who: 'hero', text: c >= need ? `${c}単位です！` : `……${c}単位、です。` });
+  if (c >= need) {
+    L.push({ who: 'boss', text: `卒業に必要な${need}単位はクリア。いいですね。`, mood: 'happy' });
+  } else if (c >= 100) {
+    L.push({ who: 'boss', text: `${c}単位？ 卒業には${need}単位いりますよね？`, mood: 'sweat' });
+  } else if (c >= 60) {
+    L.push({ who: 'boss', text: `${c}単位！？ 卒業まであと${need - c}単位もあるじゃないですか！`, mood: 'shock', shake: true });
+  } else {
+    L.push({ who: 'boss', text: `${c}単位！！？？`, mood: 'shock', shake: true, big: true });
+    L.push({ who: 'boss', text: '4年間、いったい何をしてたんですか！？', mood: 'angry' });
+  }
+  if (!s.requiredOk) L.push({ who: 'boss', text: 'しかも、4年の必修まで落としてますよね？', mood: 'angry' });
 
   // 結果
   let verdict: Verdict;

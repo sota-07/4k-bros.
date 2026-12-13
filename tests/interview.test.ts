@@ -6,15 +6,17 @@ const DT = 1 / 60;
 const texts = (s: ReturnType<typeof interviewScript>) => s.lines.map((l) => l.text).join('\n');
 
 describe('就活の面接シーン', () => {
-  it('あいさつのあとに、単位 → GPA の順で聞かれる', () => {
+  it('あいさつのあとに、まず GPA、それから念のため取得単位数を聞かれる', () => {
     const s = interviewScript({ credits: 130, gpa: 3.0, requiredOk: true });
     const all = texts(s);
     const hello = all.indexOf('よろしくお願いします');
-    const credits = all.indexOf('130単位です');
     const gpa = all.indexOf('3.00です');
+    const ask = all.indexOf('念のため、取得単位数');
+    const credits = all.indexOf('130単位です');
     expect(hello).toBeGreaterThan(0);
-    expect(credits).toBeGreaterThan(hello);
-    expect(gpa).toBeGreaterThan(credits);
+    expect(gpa).toBeGreaterThan(hello);
+    expect(ask).toBeGreaterThan(gpa);
+    expect(credits).toBeGreaterThan(ask);
     expect(s.lines[0]!.who).toBe('narration');
   });
 
