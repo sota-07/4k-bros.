@@ -2464,12 +2464,26 @@ export class Renderer {
       pose = 'jump';
       dx = -4;
       hop = 7;
+    } else if (mode !== 'blown') {
+      // 試作：キレのあるダンス。片腕を斜め上へ突き上げて腰を落とす → 腕を交差 → 反対側へ → 腕を交差
+      // 拍の頭で「ビシッ」と決めて少し沈み、間のコマで小さく跳ねる
+      const hit = beat === 0 || beat === 2;
+      if (hit) {
+        pose = beat === 0 ? 'shuffleHit' : 'shuffleHit2';
+        swayDir = beat === 0 ? -1 : 1;
+        dx = swayDir * stepAmp * 0.7;
+        hop = frac < 0.12 ? -2 : 0; // 決めた瞬間に沈む
+      } else {
+        pose = 'shuffleLow';
+        dx = (beat === 1 ? -1 : 1) * stepAmp * 0.7 * (1 - frac);
+        hop = Math.sin(frac * Math.PI) * 4;
+      }
     } else if (beat === 0) {
       // 左へポンッと一歩ステップ（右足がふわっと浮く）
       pose = 'dance1';
       swayDir = -1;
       dx = -Math.sin(frac * Math.PI * 0.5) * stepAmp;
-      hop = Math.sin(frac * Math.PI) * (mode === 'wait' ? 3 : 5);
+      hop = Math.sin(frac * Math.PI) * 5;
     } else if (beat === 1) {
       // 中央へ戻って両足トンッと着地
       pose = frac < 0.35 ? 'dance1' : 'danceMid';
@@ -2480,7 +2494,7 @@ export class Renderer {
       pose = 'dance2';
       swayDir = 1;
       dx = Math.sin(frac * Math.PI * 0.5) * stepAmp;
-      hop = Math.sin(frac * Math.PI) * (mode === 'wait' ? 3 : 5);
+      hop = Math.sin(frac * Math.PI) * 5;
     } else {
       // 中央へ戻って両足トンッと着地
       pose = frac < 0.35 ? 'dance2' : 'danceMid';

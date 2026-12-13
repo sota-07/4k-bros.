@@ -346,6 +346,78 @@ const DANCE1_RAW = [
   '...................',
 ];
 
+/** キレのあるダンス：右腕を斜め上へ突き上げ、左腕は斜め下。左へ大きく踏み込んで腰を落とす */
+const SHUFFLE_HIT = [
+  '...................',
+  '...................',
+  '.................ss',
+  '.......hhHhh....wj.',
+  '......hhhhhhh...jj.',
+  '.....hhhSsShhh.wj..',
+  '.....hhhssshhh.jj..',
+  '.....hhSsssShhwj...',
+  '......Ssssss..jj...',
+  '......ssssss.wj....',
+  '.......sssss.jj....',
+  '........ss..wj.....',
+  '......wwjjjwwj.....',
+  '.....wjjwwwjj......',
+  '....jw.jJjjj.......',
+  '...jw..jjjjj.......',
+  '..jw...jjjjj.......',
+  '.ss....jjjjj.......',
+  '.......jjjjj.......',
+  '......wjjjjjw......',
+  '.....wjj..jjw......',
+  '....wjj...jjw......',
+  '...wjj.....jjw.....',
+  '..wjj......jjw.....',
+  '..wjj.......jjw....',
+  '..wjj.......jjw....',
+  '..wjj........jjw...',
+  '..wjj........jjw...',
+  '..wjj.........jjw..',
+  '..wjj.........jjw..',
+  '.wwww..........www.',
+  '...................',
+];
+
+/** キレのあるダンス（間のコマ）：腰を落として、両腕を体の前で交差 */
+const SHUFFLE_LOW = [
+  '...................',
+  '...................',
+  '...................',
+  '...................',
+  '...................',
+  '.......hhHhh.......',
+  '......hhhhhhh......',
+  '.....hhhSsShhh.....',
+  '.....hhhssshhh.....',
+  '.....hhSsssShh.....',
+  '......Ssssss.......',
+  '......ssssss.......',
+  '.......sssss.......',
+  '........ss.........',
+  '......wwjjjww......',
+  '.....wjjwwwjjw.....',
+  '.....wjjJjjjjw.....',
+  '......wjJjjjw......',
+  '.......wjjjw.......',
+  '.......ssjss.......',
+  '.......jjjjj.......',
+  '......wjjjjjw......',
+  '.....wjj...jjw.....',
+  '....wjj.....jjw....',
+  '...wjj.......jjw...',
+  '...wjj.......jjw...',
+  '....wjj.....jjw....',
+  '....wjj.....jjw....',
+  '....wjj.....jjw....',
+  '....wjj.....jjw....',
+  '...wwww.....wwww...',
+  '...................',
+];
+
 function mirrorRows(rows: string[]): string[] {
   return rows.map((r) => [...r].reverse().join(''));
 }
@@ -354,7 +426,8 @@ export type PlayerPose =
   | 'stand' | 'idle2'
   | 'run1' | 'run2' | 'run3' | 'run4'
   | 'jump' | 'fall' | 'climb' | 'carry' | 'carryRun' | 'vomit'
-  | 'danceMid' | 'dance1' | 'dance2';
+  | 'danceMid' | 'dance1' | 'dance2'
+  | 'shuffleHit' | 'shuffleHit2' | 'shuffleLow';
 
 /** 足のいちばん下を、立ちと同じ行（下から 2 行目）にそろえる。走りの脚を開いたコマは元の絵だと浮いているため */
 function onGround(rows: string[]): string[] {
@@ -390,6 +463,9 @@ const POSES: Record<PlayerPose, string[]> = {
   danceMid: DANCE_MID,
   dance1: DANCE1,
   dance2: mirrorRows(DANCE1),
+  shuffleHit: onGround(SHUFFLE_HIT),
+  shuffleHit2: mirrorRows(onGround(SHUFFLE_HIT)),
+  shuffleLow: onGround(SHUFFLE_LOW),
 };
 
 /** 吐いているポーズで、口のあたりの位置（絵の左上からのドット。縁取りの 1px を含む） */
