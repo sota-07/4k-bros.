@@ -23,6 +23,8 @@ export class Renderer {
   private tintCanvas = document.createElement('canvas');
   private tileCache = new Map<string, HTMLCanvasElement>();
   private cam = { x: 0, y: 0, ready: false };
+  /** 背景の縦位置のずらし量。高さ 24 マスより高いステージでも、いちばん下では同じ見え方にする */
+  private bgOffsetY = 0;
   private t = 0;
   /** CSS px あたりのデバイス px */
   dpr = 1;
@@ -54,6 +56,7 @@ export class Renderer {
     const ch = ctx.canvas.height;
     ctx.imageSmoothingEnabled = false;
     this.updateCamera(game, dt);
+    this.bgOffsetY = Math.max(0, game.level.height - 24) * TILE;
 
     if (game.level.theme === 'spring') this.drawCampusSpring(cw, ch);
     else this.drawBackground(cw, ch);
@@ -203,14 +206,14 @@ export class Renderer {
       this.pixelCloud(x * s, y * s, s);
     }
     // 遠くのキャンパス（時計台つきの校舎）
-    const horizon = (VIEW_H - 60 - this.cam.y * 0.15) * s;
+    const horizon = (VIEW_H - 60 - (this.cam.y - this.bgOffsetY) * 0.15) * s;
     ctx.fillStyle = '#a9c3d6';
     const off = -this.cam.x * 0.25;
     for (let i = -1; i < 8; i++) {
       const bx = (mod(off, 300) + i * 300) * s;
       this.campusBuilding(bx, horizon, s, '#a9c3d6', i);
     }
-    const horizon2 = (VIEW_H - 30 - this.cam.y * 0.3) * s;
+    const horizon2 = (VIEW_H - 30 - (this.cam.y - this.bgOffsetY) * 0.3) * s;
     const off2 = -this.cam.x * 0.45;
     for (let i = -1; i < 10; i++) {
       const tx = (mod(off2, 120) + i * 120) * s;
@@ -571,7 +574,7 @@ export class Renderer {
       const x = mod(i * 190 + 60 - this.cam.x * 0.08 + this.t * 3, this.viewW + 200) - 100;
       this.pixelCloud(x * s, (24 + ((i * 41) % 50)) * s, s);
     }
-    const camY = this.cam.y;
+    const camY = this.cam.y - this.bgOffsetY;
     // 遠景：時計台のある本館
     const base1 = (VIEW_H - 40 - camY * 0.12) * s;
     const off1 = mod(-this.cam.x * 0.12, 520);
@@ -1134,6 +1137,7 @@ export class Renderer {
     // 背景はキャンパスをゆっくり流す
     this.cam.x += dt * 14;
     this.cam.y = 168;
+    this.bgOffsetY = 0;
     this.drawCampusSpring(cw, ch);
     ctx.save();
     ctx.setTransform(this.scale, 0, 0, this.scale, -this.cam.x * this.scale, -this.cam.y * this.scale);
