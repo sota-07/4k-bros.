@@ -22,8 +22,8 @@ export interface StageInfo {
 export const STAGES: StageInfo[] = [
   { id: 'y1', name: '1年', ready: true, build: buildYear1 },
   { id: 'y2', name: '2年', ready: true, unlockAfter: 'y1', build: buildYear2 },
-  { id: 'y3', name: '3年', ready: false, unlockAfter: 'y2', build: () => buildPlaceholder('3年') },
-  { id: 'y4', name: '4年', ready: false, unlockAfter: 'y3', build: () => buildPlaceholder('4年') },
+  { id: 'y3', name: '3年', ready: false, unlockAfter: 'y2', build: () => buildPlaceholder('3年', 'y3') },
+  { id: 'y4', name: '4年', ready: false, unlockAfter: 'y3', build: () => buildPlaceholder('4年', 'y4') },
   { id: 'job', name: '就活', ready: false, needsGraduation: true, build: () => buildPlaceholder('就活') },
 ];
 

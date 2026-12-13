@@ -30,6 +30,10 @@ export type EntitySpec =
   | { kind: 'bed'; x: number; y: number }
   /** 酒（触れると取る。光る → 酔う → 吐くかの抽選） */
   | { kind: 'sake'; x: number; y: number }
+  /** ゼミ発表（3年）：近づくと質問弾を飛ばしてくる */
+  | { kind: 'zemi'; x: number; y: number; minX: number; maxX: number }
+  /** 卒論モンスター（4年）：大型で赤ペン添削を山なりに飛ばしてくる（耐久 2） */
+  | { kind: 'sotsuron'; x: number; y: number; minX: number; maxX: number }
   /** 寝坊の足場：乗ると目覚ましが鳴って、少しすると消える（w マス幅） */
   | { kind: 'alarm'; x: number; y: number; w: number }
   /** 見た目だけの飾り */
