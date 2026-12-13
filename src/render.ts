@@ -1995,15 +1995,19 @@ export class Renderer {
     const ngBlown = checking && !report.requiredOk && sinceCheck > 0.5;
     const ryunenBlown = final && game.career?.event === 'ryunen';
     const megaAge = ngBlown ? sinceCheck - 0.5 : ryunenBlown ? sinceFinal : 99;
+    const okWin = checking && report.requiredOk && !ryunenBlown;
+    const winAge = okWin ? sinceCheck : 99;
+    const perfect = hits === 0 && report.requiredOk;
     const credits = ngBlown ? 0 : cur.credits;
 
-    // 衝撃シェイク＆傾き（被弾ごと・大爆発時）
+    // 衝撃シェイク＆傾き（被弾ごと・大爆発時）／ 祝福時のポップバウンス
     const hitShake = fresh < 0.42 ? Math.pow(1 - fresh / 0.42, 2) * (bigHit ? 14 : 8) : 0;
     const preShake = checking && !report.requiredOk && sinceCheck <= 0.5 ? (sinceCheck / 0.5) * 4.5 : 0;
     const megaShake = megaAge < 0.8 ? Math.pow(1 - megaAge / 0.8, 1.7) * 22 : 0;
     const shakeAmp = Math.max(hitShake, preShake, megaShake);
     const shakeX = shakeAmp > 0 ? Math.sin(t * 95) * shakeAmp : 0;
     const shakeY = shakeAmp > 0 ? Math.cos(t * 117) * shakeAmp * 0.75 : 0;
+    const winPop = winAge < 0.36 ? 1 + Math.sin((winAge / 0.36) * Math.PI) * (perfect ? 0.065 : 0.04) : 1;
     const cardTilt =
       megaAge < 0.55
         ? Math.sin(megaAge * 36) * (1 - megaAge / 0.55) * 0.045
@@ -2035,6 +2039,13 @@ export class Renderer {
       this.drawSpeedLines(blastScreenX, blastScreenY, w, h, 1 - megaAge / 0.65, '#ffe066', 28);
     } else if (fresh < 0.28) {
       this.drawSpeedLines(blastScreenX, blastScreenY, w, h, (1 - fresh / 0.28) * (bigHit ? 0.85 : 0.45), bigHit ? '#ff6b6b' : '#ffe680', bigHit ? 20 : 12);
+    } else if (okWin) {
+      // 単位を死守した祝福の回転サンバースト（後光）
+      const rayIn = Math.min(1, winAge / 0.3);
+      this.drawSunburst(w / 2, h / 2, w, h, rayIn * (perfect ? 0.26 : 0.16), perfect ? '#ffe066' : '#8ef0b8', t * 0.35);
+      if (winAge < 0.42) {
+        this.drawSpeedLines(w / 2, h / 2, w, h, (1 - winAge / 0.42) * (perfect ? 0.9 : 0.6), perfect ? '#ffe066' : '#7ef5b5', 24);
+      }
     }
 
     // 画面全体に合わせて大きく表示
@@ -2043,17 +2054,18 @@ export class Renderer {
     ctx.scale(uiScale, uiScale);
     ctx.translate(-w / 2, -h / 2);
 
-    // 成績表の紙（衝撃でガツンと揺れて傾く）
+    // 成績表の紙（衝撃でガツンと揺れて傾く／死守時はハッピーに弾む）
     ctx.save();
     ctx.translate(w / 2 + shakeX, h / 2 + shakeY);
     ctx.rotate(cardTilt);
+    ctx.scale(winPop, winPop);
     ctx.translate(-w / 2, -h / 2);
 
-    ctx.fillStyle = '#2a2a33';
+    ctx.fillStyle = okWin && perfect ? '#d99a16' : '#2a2a33';
     roundRect(ctx, px - 3, py - 3, pw + 6, ph + 6, 6);
     ctx.fillStyle = '#fbf8ee';
     roundRect(ctx, px, py, pw, ph, 4);
-    ctx.fillStyle = megaAge < 0.35 ? '#c92a2a' : '#2f5d8a';
+    ctx.fillStyle = megaAge < 0.35 ? '#c92a2a' : okWin ? (perfect ? '#c98e14' : '#257a52') : '#2f5d8a';
     ctx.fillRect(px, py, pw, 32);
     ctx.fillStyle = '#fff';
     ctx.font = `bold 16px ${FONT}`;
@@ -2069,16 +2081,23 @@ export class Renderer {
       ctx.fillText(text, lx, y);
     };
 
-    // 単位：ぶっとんだ瞬間に大きく跳ねて赤く光る
+    // 単位：ぶっとんだ瞬間に赤く跳ねる／死守した瞬間に金色・緑で誇らしく跳ねる
     const flash = fresh < 0.42 || (ngBlown && sinceCheck < 1.1);
+    const winFlash = okWin && winAge < 0.55;
     const numPop =
-      megaAge < 0.35 ? 1 + (1 - megaAge / 0.35) * 0.65 : fresh < 0.28 ? 1 + (1 - fresh / 0.28) * (bigHit ? 0.55 : 0.38) : 1;
+      megaAge < 0.35
+        ? 1 + (1 - megaAge / 0.35) * 0.65
+        : fresh < 0.28
+          ? 1 + (1 - fresh / 0.28) * (bigHit ? 0.55 : 0.38)
+          : winAge < 0.34
+            ? 1 + (1 - winAge / 0.34) * (perfect ? 0.55 : 0.4)
+            : 1;
     label('単位', credY);
     ctx.save();
     ctx.translate(vx, credY);
     ctx.scale(numPop, numPop);
     ctx.textAlign = 'left';
-    ctx.fillStyle = flash ? '#e02424' : '#2a2a33';
+    ctx.fillStyle = flash ? '#e02424' : winFlash ? (perfect ? '#c98400' : '#1f8a52') : '#2a2a33';
     ctx.font = `bold 22px ${FONT}`;
     ctx.fillText(`${credits}`, 0, 0);
     ctx.restore();
@@ -2284,6 +2303,25 @@ export class Renderer {
     if (!final) ctx.fillText('A / Space でスキップ', w / 2, py + ph - 12);
     else if (sinceFinal > 0.8) ctx.fillText('A / Space でステージ選択へ', w / 2, py + ph - 12);
 
+    // 死守した瞬間、成績表の上をキラッと光沢帯が駆け抜ける
+    if (okWin && winAge < 0.65) {
+      const kSheen = winAge / 0.65;
+      const sx = px - 100 + (pw + 220) * kSheen;
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(px, py, pw, ph, 4);
+      ctx.clip();
+      ctx.fillStyle = 'rgba(255,255,255,0.48)';
+      ctx.beginPath();
+      ctx.moveTo(sx, py);
+      ctx.lineTo(sx + 54, py);
+      ctx.lineTo(sx - 26, py + ph);
+      ctx.lineTo(sx - 80, py + ph);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
     ctx.restore(); // カードのシェイク・傾きを解除（コインとフラッシュは画面全体へ豪快に飛ぶ）
 
     // ── 被弾ごとのぶっとび演出（衝撃波＋四方へ飛び散る単位コイン） ──
@@ -2302,14 +2340,49 @@ export class Renderer {
       this.drawFlyingCoins(blastX, blastY, burstCount, megaAge, 999, true, true);
     }
 
-    // ノーミス＆必修クリアのご褒美キラキラ
-    if (hits === 0 && report.requiredOk && checking && sinceCheck < 1.6) {
-      for (let i = 0; i < 18; i++) {
-        const ang = (i / 18) * Math.PI * 2 + 0.2;
-        const dist = 30 + sinceCheck * (110 + (i % 4) * 35);
-        const alpha = Math.max(0, 1 - sinceCheck / 1.6);
-        ctx.fillStyle = i % 2 === 0 ? `rgba(255,218,75,${alpha})` : `rgba(110,224,160,${alpha})`;
-        ctx.fillRect(w / 2 + Math.cos(ang) * dist - 3, h / 2 + Math.sin(ang) * dist * 0.65 - 3, 6, 6);
+    // ── 単位がぶっとばなかった（必修クリア＆留年なし）の爽快お祝い演出！ ──
+    if (okWin) {
+      if (winAge < 0.55) {
+        this.drawVictoryBurst(blastX, blastY, winAge, perfect ? 1.55 : 1.15, perfect);
+        this.drawVictoryBurst(gx, gy, winAge, perfect ? 1.25 : 0.9, perfect);
+      }
+      if (winAge < 1.7) {
+        this.drawVictoryCoins(blastX, blastY, perfect ? 20 : 12, winAge, perfect);
+      }
+      if (winAge < 2.6) {
+        this.drawConfettiCannons(px, py, pw, ph, winAge, perfect ? 56 : 36);
+      }
+      // 勝利スタンプ（「完全単位死守！」／「単位死守！」）
+      const stampAt = winAge - 0.14;
+      if (stampAt > 0) {
+        const land = Math.min(1, stampAt / 0.18);
+        const pop =
+          land < 1
+            ? 2.6 - 1.6 * Math.pow(land, 0.55)
+            : 1 + Math.sin((stampAt - 0.18) * 26) * Math.max(0, 1 - (stampAt - 0.18) * 3.5) * 0.11;
+        const sx = px + pw * 0.36;
+        const sy = py + ph * 0.78;
+        if (stampAt < 0.45) {
+          this.drawVictoryBurst(sx, sy, stampAt, perfect ? 1.45 : 1.15, perfect);
+        }
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.rotate(-0.05);
+        ctx.scale(pop, pop);
+        ctx.globalAlpha = Math.min(1, stampAt / 0.08);
+        const text = perfect ? '完全単位死守！' : '単位死守！';
+        ctx.font = `bold ${perfect ? 34 : 36}px ${FONT}`;
+        ctx.lineWidth = 9;
+        ctx.strokeStyle = '#162030';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.strokeText(text, 0, 0);
+        ctx.fillStyle = perfect ? '#fff7b8' : '#d6ffea';
+        ctx.fillText(text, 0, -2);
+        ctx.fillStyle = perfect ? '#ffbe24' : '#2ecc71';
+        ctx.fillText(text, 0, 0);
+        ctx.restore();
+        ctx.globalAlpha = 1;
       }
     }
 
@@ -2345,7 +2418,7 @@ export class Renderer {
 
     ctx.restore(); // uiScale を解除
 
-    // 画面全体のインパクトフラッシュ
+    // 画面全体のインパクト／祝福フラッシュ
     if (applied > 0 && bigHit && fresh < 0.16) {
       ctx.fillStyle = `rgba(255,70,70,${0.26 * (1 - fresh / 0.16)})`;
       ctx.fillRect(0, 0, w, h);
@@ -2355,6 +2428,173 @@ export class Renderer {
       ctx.fillStyle = megaAge < 0.08 ? `rgba(255,255,255,${0.7 * fa})` : `rgba(255,60,60,${0.38 * fa})`;
       ctx.fillRect(0, 0, w, h);
     }
+    if (okWin && winAge < 0.2) {
+      const fa = 1 - winAge / 0.2;
+      ctx.fillStyle = winAge < 0.07 ? `rgba(255,255,245,${0.55 * fa})` : perfect ? `rgba(255,224,102,${0.28 * fa})` : `rgba(110,245,175,${0.24 * fa})`;
+      ctx.fillRect(0, 0, w, h);
+    }
+  }
+
+  /** 祝福の回転サンバースト（後光） */
+  private drawSunburst(cx: number, cy: number, w: number, h: number, alpha: number, color: string, rot: number): void {
+    const ctx = this.ctx;
+    if (alpha <= 0) return;
+    const outer = Math.hypot(w, h);
+    const rays = 16;
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.globalAlpha = alpha;
+    for (let i = 0; i < rays; i++) {
+      const a0 = rot + (i / rays) * Math.PI * 2;
+      const a1 = a0 + Math.PI / rays;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(a0) * outer, cy + Math.sin(a0) * outer);
+      ctx.lineTo(cx + Math.cos(a1) * outer, cy + Math.sin(a1) * outer);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /** 祝福のリング＆キラキラ星バースト */
+  private drawVictoryBurst(cx: number, cy: number, age: number, power: number, gold: boolean): void {
+    const ctx = this.ctx;
+    if (age < 0 || age > 0.55) return;
+    const k = age / 0.55;
+    const alpha = Math.pow(1 - k, 1.4);
+    ctx.strokeStyle = gold ? `rgba(255,216,77,${alpha})` : `rgba(60,220,145,${alpha})`;
+    ctx.lineWidth = Math.max(1, (1 - k) * 6 * power);
+    ctx.beginPath();
+    ctx.arc(cx, cy, (14 + k * 90) * power, 0, Math.PI * 2);
+    ctx.stroke();
+    if (age < 0.34) {
+      const k2 = age / 0.34;
+      ctx.strokeStyle = `rgba(255,255,255,${(1 - k2) * 0.9})`;
+      ctx.lineWidth = Math.max(1, (1 - k2) * 4 * power);
+      ctx.beginPath();
+      ctx.arc(cx, cy, (8 + k2 * 56) * power, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    const stars = Math.round(10 * power);
+    for (let i = 0; i < stars; i++) {
+      const a = (i / stars) * Math.PI * 2 + 0.25;
+      const dist = (16 + k * 84 * (0.75 + hash01(i * 19 + 5) * 0.45)) * power;
+      const sx = cx + Math.cos(a) * dist;
+      const sy = cy + Math.sin(a) * dist;
+      const r = (5 + (1 - k) * 5) * power * 0.65;
+      ctx.fillStyle = i % 2 === 0 ? `rgba(255,232,102,${alpha})` : gold ? `rgba(255,255,255,${alpha})` : `rgba(115,245,180,${alpha})`;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - r);
+      ctx.lineTo(sx + r * 0.32, sy - r * 0.32);
+      ctx.lineTo(sx + r, sy);
+      ctx.lineTo(sx + r * 0.32, sy + r * 0.32);
+      ctx.lineTo(sx, sy + r);
+      ctx.lineTo(sx - r * 0.32, sy + r * 0.32);
+      ctx.lineTo(sx - r, sy);
+      ctx.lineTo(sx - r * 0.32, sy - r * 0.32);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  /** お祝いの単位コイン＆キラ星ファウンテン */
+  private drawVictoryCoins(cx: number, cy: number, n: number, age: number, perfect: boolean): void {
+    const ctx = this.ctx;
+    const maxT = 1.65;
+    if (age < 0 || age > maxT) return;
+    for (let i = 0; i < n; i++) {
+      const h1 = hash01(501 + i * 17);
+      const h2 = hash01(709 + i * 31);
+      const delay = h2 * 0.16;
+      const tt = age - delay;
+      if (tt <= 0) continue;
+      const vx = (h1 - 0.42) * 320;
+      const vy = -(210 + h2 * 220);
+      const x = cx + vx * tt;
+      const y = cy + vy * tt + 240 * tt * tt;
+      const fade = Math.max(0, 1 - Math.pow(tt / maxT, 2));
+      const spinX = Math.max(0.25, Math.abs(Math.cos(tt * 10 + i)));
+      const isStar = i % 3 === 0;
+      ctx.save();
+      ctx.globalAlpha = fade;
+      ctx.translate(x, y);
+      if (isStar) {
+        ctx.rotate(tt * 5 + i);
+        const r = perfect ? 7.5 : 6;
+        ctx.fillStyle = i % 6 === 0 ? '#ffffff' : '#ffe066';
+        ctx.beginPath();
+        ctx.moveTo(0, -r);
+        ctx.lineTo(r * 0.32, -r * 0.32);
+        ctx.lineTo(r, 0);
+        ctx.lineTo(r * 0.32, r * 0.32);
+        ctx.lineTo(0, r);
+        ctx.lineTo(-r * 0.32, r * 0.32);
+        ctx.lineTo(-r, 0);
+        ctx.lineTo(-r * 0.32, -r * 0.32);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.scale(spinX, 1);
+        const r = perfect && i % 5 === 1 ? 9.5 : 7.5;
+        ctx.fillStyle = '#8a6210';
+        ctx.beginPath();
+        ctx.arc(0, 0, r + 1.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffd84d';
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fff5b8';
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.68, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#8a5a00';
+        ctx.font = `bold 8px ${FONT}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(perfect && i % 5 === 1 ? '必' : '単', 0, 0.5);
+      }
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /** 左右下から打ち上がる紙吹雪クラッカー */
+  private drawConfettiCannons(px: number, py: number, pw: number, ph: number, age: number, n: number): void {
+    const ctx = this.ctx;
+    const maxT = 2.55;
+    if (age < 0 || age > maxT) return;
+    const colors = ['#ffcf33', '#3ee08f', '#5cc8ff', '#ff7aa8', '#ffffff', '#ffb347'];
+    for (let i = 0; i < n; i++) {
+      const leftSide = i % 2 === 0;
+      const h1 = hash01(1103 + i * 23);
+      const h2 = hash01(1307 + i * 41);
+      const h3 = hash01(1511 + i * 59);
+      const delay = h3 * 0.14;
+      const tt = age - delay;
+      if (tt <= 0) continue;
+      const ox = leftSide ? px - 6 : px + pw + 6;
+      const oy = py + ph - 12;
+      const dir = leftSide ? 1 : -1;
+      const vx = dir * (95 + h1 * 265);
+      const vy = -(290 + h2 * 250);
+      // 空気抵抗でふわっと減速しながらヒラヒラ落ちる
+      const drag = 1 - Math.exp(-tt * 2.1);
+      const x = ox + (vx / 2.1) * drag + Math.sin(tt * (6 + h1 * 4) + i) * 14 * tt;
+      const y = oy + (vy / 2.1) * drag + 160 * tt * tt;
+      const fade = Math.max(0, 1 - Math.pow(tt / maxT, 2.5));
+      const cw = 6 + h1 * 5;
+      const ch = (3 + h2 * 3) * (0.25 + 0.75 * Math.abs(Math.cos(tt * (8 + h3 * 6) + i)));
+      ctx.save();
+      ctx.globalAlpha = fade;
+      ctx.translate(x, y);
+      ctx.rotate(tt * (leftSide ? 6 : -6) + i);
+      ctx.fillStyle = colors[i % colors.length]!;
+      ctx.fillRect(-cw / 2, -ch / 2, cw, ch);
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
   }
 
   /** 衝撃波リングと放射スパーク */
