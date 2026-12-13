@@ -418,6 +418,42 @@ const SHUFFLE_LOW = [
   '...................',
 ];
 
+/** ゆらゆらダンス：両腕を頭の上で V 字に上げる（体ごと左右に傾けるのは描くときに回す） */
+const SWAY_UP = [
+  '...................',
+  '.ss.............ss.',
+  '.jw....hhHhh....wj.',
+  '..jw..hhhhhhh..wj..',
+  '..jw.hhhSsShhh.wj..',
+  '...jwhhhssshhhwj...',
+  '...jwhhSsssShhwj...',
+  '....jwSsssss.wj....',
+  '....jwssssss.wj....',
+  '.....jwssssswj.....',
+  '......jwss.wj......',
+  '......wwjjjww......',
+  '......wjjwwjj......',
+  '.......jJjjj.......',
+  '.......jJjjj.......',
+  '.......jjjjj.......',
+  '.......jjjjj.......',
+  '.......jjjjj.......',
+  '.......jjjjj.......',
+  '......wjjjjjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '.....wwww.wwww.....',
+  '...................',
+  '...................',
+];
+
 function mirrorRows(rows: string[]): string[] {
   return rows.map((r) => [...r].reverse().join(''));
 }
@@ -427,7 +463,7 @@ export type PlayerPose =
   | 'run1' | 'run2' | 'run3' | 'run4'
   | 'jump' | 'fall' | 'climb' | 'carry' | 'carryRun' | 'vomit'
   | 'danceMid' | 'dance1' | 'dance2'
-  | 'shuffleHit' | 'shuffleHit2' | 'shuffleLow';
+  | 'shuffleHit' | 'shuffleHit2' | 'shuffleLow' | 'swayUp';
 
 /** 足のいちばん下を、立ちと同じ行（下から 2 行目）にそろえる。走りの脚を開いたコマは元の絵だと浮いているため */
 function onGround(rows: string[]): string[] {
@@ -466,6 +502,7 @@ const POSES: Record<PlayerPose, string[]> = {
   shuffleHit: onGround(SHUFFLE_HIT),
   shuffleHit2: mirrorRows(onGround(SHUFFLE_HIT)),
   shuffleLow: onGround(SHUFFLE_LOW),
+  swayUp: onGround(SWAY_UP),
 };
 
 /** 吐いているポーズで、口のあたりの位置（絵の左上からのドット。縁取りの 1px を含む） */

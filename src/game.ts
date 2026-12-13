@@ -83,6 +83,9 @@ export const P = {
  * 締め切り：道筋に直角な「ライン」が迫ってくる。ラインが通り過ぎた後ろ側はぜんぶアウト。
  * reach はラインの片側の長さ（px）。overdueTime は「締め切りオーバー」を見せてからやり直すまでの時間
  */
+/** リザルトのダンスの数（0: 腕を突き上げて腰を落とすダンス、1: 横揺れステップ、2: 両腕を上げてゆらゆら） */
+export const RESULT_DANCES = 3;
+
 export const DEADLINE = { reach: 7 * TILE, overdueTime: 2.4 };
 
 /** 締め切りのラインの先頭：位置 (x, y)、進む向き (ux, uy)、いまいる区間の番号（pts の終点側） */
@@ -327,6 +330,8 @@ export class Game {
   sakes: Sake[] = [];
   checkpoints: Checkpoint[] = [];
   goal = { x: 0, y: 0, w: 28, h: 40 };
+  /** リザルトで主人公が踊るダンスの番号（ゴールしたときに、RESULT_DANCES 個の中から同じ確率で選ぶ） */
+  resultDance = 0;
   particles: Particle[] = [];
   respawn = { x: 0, y: 0 };
   result: Report | null = null;
@@ -1099,6 +1104,7 @@ export class Game {
       penalties: [...this.penalties],
     });
     this.burst(this.goal.x + 14, this.goal.y + 10, 30, '#ffe066');
+    this.resultDance = Math.floor(Math.random() * RESULT_DANCES);
     this.setPhase('clear');
   }
 

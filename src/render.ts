@@ -2300,7 +2300,7 @@ export class Renderer {
     // リザルト画面でドット絵のまま躍る主人公
     const danceMode: 'wait' | 'win' | 'perfect' | 'blown' =
       ngBlown || ryunenBlown ? 'blown' : okWin ? (perfect ? 'perfect' : 'win') : 'wait';
-    this.drawResultHero(px + 58, py + ph - 26, danceMode, t, fresh < 0.25);
+    this.drawResultHero(px + 58, py + ph - 26, danceMode, t, fresh < 0.25, game.resultDance);
 
     ctx.textAlign = 'center';
     ctx.fillStyle = '#6b6b78';
@@ -2447,6 +2447,7 @@ export class Renderer {
     mode: 'wait' | 'win' | 'perfect' | 'blown',
     t: number,
     flinch: boolean,
+    dance: number,
   ): void {
     const ctx = this.ctx;
     // 4拍子の横揺れステップ：左へ一歩ステップ → 中央着地 → 右へ一歩ステップ → 中央着地
@@ -2460,12 +2461,22 @@ export class Renderer {
     let dx = 0;
     let hop = 0;
     let swayDir: -1 | 0 | 1 = 0;
+    /** 足元を中心に体ごと傾ける角度（ゆらゆらダンス用） */
+    let tilt = 0;
     if (flinch) {
       pose = 'jump';
       dx = -4;
       hop = 7;
-    } else if (mode !== 'blown') {
-      // 試作：キレのあるダンス。片腕を斜め上へ突き上げて腰を落とす → 腕を交差 → 反対側へ → 腕を交差
+    } else if (mode !== 'blown' && dance === 2) {
+      // ゆらゆらダンス：両腕を頭の上で V 字に上げたまま、体ごと左右にゆっくり大きく揺れる。1 拍ごとに軽く沈む
+      pose = 'swayUp';
+      const sw = Math.sin((phase / 2) * Math.PI);
+      tilt = sw * 0.2;
+      dx = sw * stepAmp * 0.6;
+      hop = -Math.abs(Math.sin(phase * Math.PI)) * 1.5 + 1.5;
+      swayDir = Math.abs(sw) > 0.9 ? (sw > 0 ? 1 : -1) : 0;
+    } else if (mode !== 'blown' && dance === 0) {
+      // キレのあるダンス。片腕を斜め上へ突き上げて腰を落とす → 腕を交差 → 反対側へ → 腕を交差
       // 拍の頭で「ビシッ」と決めて少し沈み、間のコマで小さく跳ねる
       const hit = beat === 0 || beat === 2;
       if (hit) {
@@ -2521,6 +2532,14 @@ export class Renderer {
 
     ctx.save();
     ctx.imageSmoothingEnabled = false;
+    if (tilt !== 0) {
+      // 足元を中心に体ごと傾ける
+      const fx = drawX + sw / 2;
+      const fy = drawY + sh;
+      ctx.translate(fx, fy);
+      ctx.rotate(tilt);
+      ctx.translate(-fx, -fy);
+    }
     if (mode === 'perfect') {
       // ノーミス達成時は虹色の縁取りでキラキラ横揺れ
       ctx.save();

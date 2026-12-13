@@ -1,4 +1,4 @@
-import { Game } from './game';
+import { Game, RESULT_DANCES } from './game';
 import { makeReport } from './grading';
 import { Input } from './input';
 import { Interview, type InterviewStats } from './interview';
@@ -42,6 +42,9 @@ function startResultPreview(mode: 'ok' | 'perfect' | 'ng'): void {
     targetTime: stage.build().targetTime,
     penalties: mode === 'perfect' ? [] : mode === 'ok' ? ['hit', 'hit', 'fall', 'vomit'] : ['hit', 'fall'],
   });
+  // #result-perfect-1 のように番号を付けると、そのダンスで見られる（付けなければランダム）
+  const m = /-(\d)$/.exec(location.hash);
+  g.resultDance = m ? Number(m[1]) - 1 : Math.floor(Math.random() * RESULT_DANCES);
   game = g;
   input.menuMode = false;
   renderer.resetCamera();
@@ -73,9 +76,12 @@ function startStage(id: StageId): void {
 }
 
 function applyHash(): void {
-  const hash = location.hash.slice(1);
-  if (INTERVIEW_PREVIEW[hash]) {
-    startInterview(INTERVIEW_PREVIEW[hash]);
+  let hash = location.hash.slice(1);
+  const dance = /^(result(?:-perfect|-ng)?)-\d$/.exec(hash);
+  if (dance) hash = dance[1]!;
+  const preview = INTERVIEW_PREVIEW[hash];
+  if (preview) {
+    startInterview(preview);
     return;
   }
   interview = null;
