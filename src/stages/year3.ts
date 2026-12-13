@@ -1,5 +1,5 @@
 // 3 年ステージ（骨組み）：はじめは右へ、途中から上へも進んで、全体で右上のゴールを目指す
-// ・敵とコインはまだ置いていない（地形だけ）
+// ・序盤にゼミ発表（3年の敵）を置いて動きを確かめられるようにしている。コインはまだ
 import { type Level, LevelBuilder, Tile } from '../level';
 
 export function buildYear3(): Level {
@@ -15,12 +15,18 @@ export function buildYear3(): Level {
   // ── A. 地上を右へ（小さな谷をいくつか） ──
   b.ground(0, 12, G);
   b.add({ kind: 'start', x: 2, y: G - 1 });
-  b.add({ kind: 'decor', decor: 'lamp', x: 6, y: G - 1 });
-  b.fill(8, G - 2, 9, G - 1);
+  b.add({ kind: 'decor', decor: 'lamp', x: 10, y: G - 1 });
+  // 投げて使う道具（ゼミ発表を論破する用）
+  b.add({ kind: 'item', item: 'kakomon', x: 5, y: G - 1 });
+  b.add({ kind: 'item', item: 'energy', x: 7, y: G - 1 });
   b.ground(16, 26, G);
-  b.fill(20, G - 3, 22, G - 1);
+  // ゼミ発表 1：質問弾は机に乗ってよける
+  desk(17, 19, G - 3);
+  b.add({ kind: 'zemi', x: 23, y: G - 1, minX: 21, maxX: 26 });
   b.ground(30, 58, G);
   b.add({ kind: 'checkpoint', x: 32, y: G - 1 });
+  // ゼミ発表 2
+  b.add({ kind: 'zemi', x: 39, y: G - 1, minX: 35, maxX: 42 });
 
   // ── B. 上へ 1：左右交互の足場を登る ──
   desk(44, 47, G - 3);
@@ -66,7 +72,7 @@ export function buildYear3(): Level {
     theme: 'spring',
     name: '3年',
     subtitle: '準備中',
-    hint: '右上を目指せ',
+    hint: '右上を目指せ。ゼミ発表の質問弾をよけて、過去問やドリンクで論破しよう',
     targetTime: 110,
     width: W,
     height: H,

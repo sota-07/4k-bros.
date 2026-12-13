@@ -1,5 +1,5 @@
 // 4 年ステージ（骨組み）：右へ進んでは上へ、を 3 回くり返して、右上のゴールを目指す
-// ・3 年より高く、足場も小さい。敵とコインはまだ置いていない（地形だけ）
+// ・3 年より高く、足場も小さい。序盤に卒論モンスター（4年の敵）を置いている。コインはまだ
 import { type Level, LevelBuilder, Tile } from '../level';
 
 export function buildYear4(): Level {
@@ -13,11 +13,16 @@ export function buildYear4(): Level {
   // ── A. 地上を右へ（寝坊の足場で谷を渡る） ──
   b.ground(0, 10, G);
   b.add({ kind: 'start', x: 2, y: G - 1 });
+  // 投げて使う道具（卒論モンスターは 2 回当てると倒せる）
+  b.add({ kind: 'item', item: 'kakomon', x: 4, y: G - 1 });
+  b.add({ kind: 'item', item: 'megavita', x: 6, y: G - 1 });
+  b.add({ kind: 'item', item: 'energy', x: 8, y: G - 1 });
   b.add({ kind: 'alarm', x: 12, y: G - 2, w: 2 });
   b.add({ kind: 'alarm', x: 15, y: G - 3, w: 1 });
   b.ground(18, 44, G);
   b.add({ kind: 'checkpoint', x: 20, y: G - 1 });
-  b.fill(25, G - 2, 26, G - 1);
+  // 卒論モンスター（耐久 2）：赤ペン添削を山なりに飛ばしてくる
+  b.add({ kind: 'sotsuron', x: 26, y: G - 1, minX: 23, maxX: 29 });
 
   // ── B. 上へ 1：机の足場を交互に登る ──
   desk(32, 35, G - 3);
@@ -72,7 +77,7 @@ export function buildYear4(): Level {
     theme: 'spring',
     name: '4年',
     subtitle: '準備中',
-    hint: '卒業まであと少し。右上を目指せ',
+    hint: '卒論モンスターは耐久2！赤ペン添削をよけて2回当てよう',
     targetTime: 130,
     width: W,
     height: H,
