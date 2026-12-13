@@ -440,7 +440,12 @@ function drawSeatedHero(ctx: CanvasRenderingContext2D, x: number, img: HTMLCanva
 
 // ───────────── セリフ ─────────────
 
+/** 吹き出しの幅で折り返す（\n では必ず改行） */
 function wrap(ctx: CanvasRenderingContext2D, text: string, maxW: number): string[] {
+  return text.split('\n').flatMap((part) => wrapLine(ctx, part, maxW));
+}
+
+function wrapLine(ctx: CanvasRenderingContext2D, text: string, maxW: number): string[] {
   const out: string[] = [];
   let cur = '';
   for (const ch of text) {
