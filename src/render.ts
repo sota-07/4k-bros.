@@ -1,5 +1,5 @@
 // 描画まわり。ゲームの状態（Game）を読むだけで、書き換えない。
-import { type AlarmPlatform, type Enemy, type Game, type Item, type Player, P, SAKE } from './game';
+import { type AlarmPlatform, DEADLINE, type Enemy, type Game, type Item, type Player, P, SAKE } from './game';
 import { GRADING, formatGpa, round2 } from './grading';
 import { type ButtonId, BUTTON_LABEL, type Input } from './input';
 import { type DecorKind, TILE, Tile, isSolidTile, tileAt } from './level';
@@ -23,6 +23,10 @@ export class Renderer {
   private tintCanvas = document.createElement('canvas');
   private tileCache = new Map<string, HTMLCanvasElement>();
   private cam = { x: 0, y: 0, ready: false };
+  /** 背景の縦位置のずらし量。高さ 24 マスより高いステージでも、いちばん下では同じ見え方にする */
+  private bgOffsetY = 0;
+  /** 過去問の紙に書く文字（ステージごとに変えられる） */
+  private kakomonLabel = '過去問';
   private t = 0;
   /** CSS px あたりのデバイス px */
   dpr = 1;
@@ -54,6 +58,8 @@ export class Renderer {
     const ch = ctx.canvas.height;
     ctx.imageSmoothingEnabled = false;
     this.updateCamera(game, dt);
+    this.bgOffsetY = Math.max(0, game.level.height - 24) * TILE;
+    this.kakomonLabel = game.level.kakomonLabel ?? '過去問';
 
     if (game.level.theme === 'spring') this.drawCampusSpring(cw, ch);
     else this.drawBackground(cw, ch);
@@ -77,8 +83,10 @@ export class Renderer {
     this.drawCoins(game);
     this.drawSakes(game);
     for (const e of game.enemies) this.drawEnemy(e);
+    this.drawProjectiles(game);
     if (game.phase === 'play' && game.player.pulledBy) this.drawPull(game.player, game.player.pulledBy);
     if (game.phase !== 'fall') this.drawPlayer(game.player);
+    this.drawDeadline(game);
     for (const it of game.items) {
       if (it.consumed) continue;
       // 持ち上げている物は、絵の手の上に乗るよう少し上に描く（位置の計算は変えない）
@@ -101,6 +109,7 @@ export class Renderer {
     const w = cw / this.dpr;
     const h = ch / this.dpr;
     this.drawSakeScreen(game, w, h);
+    this.drawDeadlineWarning(game, w, h);
     this.drawHud(game, w);
     if (input.touchMode) this.drawPad(input);
     else this.drawKeyHelp(w, h);
@@ -203,14 +212,14 @@ export class Renderer {
       this.pixelCloud(x * s, y * s, s);
     }
     // 遠くのキャンパス（時計台つきの校舎）
-    const horizon = (VIEW_H - 60 - this.cam.y * 0.15) * s;
+    const horizon = (VIEW_H - 60 - (this.cam.y - this.bgOffsetY) * 0.15) * s;
     ctx.fillStyle = '#a9c3d6';
     const off = -this.cam.x * 0.25;
     for (let i = -1; i < 8; i++) {
       const bx = (mod(off, 300) + i * 300) * s;
       this.campusBuilding(bx, horizon, s, '#a9c3d6', i);
     }
-    const horizon2 = (VIEW_H - 30 - this.cam.y * 0.3) * s;
+    const horizon2 = (VIEW_H - 30 - (this.cam.y - this.bgOffsetY) * 0.3) * s;
     const off2 = -this.cam.x * 0.45;
     for (let i = -1; i < 10; i++) {
       const tx = (mod(off2, 120) + i * 120) * s;
@@ -366,6 +375,134 @@ export class Renderer {
     }
   }
 
+  /**
+   * 締め切り：道筋に直角な赤いライン（警告テープ）。ラインが通り過ぎた後ろ側は赤黒く塗りつぶす。
+   * ラインの真ん中に、針が速く回る時計と「締切」の札
+   */
+  private drawDeadline(game: Game): void {
+    const d = game.deadline;
+    const f = game.deadlineFront();
+    if (!d || !f) return;
+    const ctx = this.ctx;
+    const t = this.t;
+    const R = DEADLINE.reach;
+    const nx = -f.uy; // ラインの向き（進む向きに直角）
+    const ny = f.ux;
+    const BIG = 4000;
+
+    // ── 後ろ側（通り過ぎた道筋のまわり）──
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(f.x + nx * BIG, f.y + ny * BIG);
+    ctx.lineTo(f.x - nx * BIG, f.y - ny * BIG);
+    ctx.lineTo(f.x - nx * BIG - f.ux * BIG, f.y - ny * BIG - f.uy * BIG);
+    ctx.lineTo(f.x + nx * BIG - f.ux * BIG, f.y + ny * BIG - f.uy * BIG);
+    ctx.closePath();
+    ctx.clip();
+    ctx.beginPath();
+    const first = d.pts[0]!;
+    // 最初の区間は手前にも伸ばしておく（画面の左端より外まで塗る）
+    const p1 = d.pts[1]!;
+    const l1 = Math.hypot(p1.x - first.x, p1.y - first.y) || 1;
+    ctx.moveTo(first.x - ((p1.x - first.x) / l1) * BIG, first.y - ((p1.y - first.y) / l1) * BIG);
+    for (let i = 0; i < f.seg; i++) ctx.lineTo(d.pts[i]!.x, d.pts[i]!.y);
+    ctx.lineTo(f.x, f.y);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'butt';
+    ctx.lineWidth = R * 2;
+    ctx.strokeStyle = 'rgba(58,6,20,0.62)';
+    ctx.stroke();
+    // ラインのすぐ後ろは赤くにじむ
+    const glow = ctx.createLinearGradient(f.x, f.y, f.x - f.ux * 70, f.y - f.uy * 70);
+    glow.addColorStop(0, 'rgba(230,30,50,0.55)');
+    glow.addColorStop(1, 'rgba(230,30,50,0)');
+    ctx.strokeStyle = glow;
+    ctx.stroke();
+    ctx.restore();
+
+    // ── ライン（警告テープ）──
+    ctx.save();
+    ctx.translate(f.x, f.y);
+    ctx.rotate(Math.atan2(ny, nx)); // x 軸をラインの向きに
+    // 前側の光
+    ctx.fillStyle = 'rgba(255,60,70,0.25)';
+    const dir = f.ux * -ny + f.uy * nx; // 回したあとの「進む向き」が +y か -y か
+    ctx.fillRect(-R, dir > 0 ? 3 : -9, R * 2, 6);
+    ctx.fillStyle = '#d42f2f';
+    ctx.fillRect(-R, -4, R * 2, 8);
+    // 斜めのしま（流れる）
+    ctx.beginPath();
+    ctx.rect(-R, -4, R * 2, 8);
+    ctx.clip();
+    ctx.fillStyle = '#1f0a10';
+    const off = (t * 30) % 16;
+    for (let x = -R - 16 + off; x < R + 16; x += 16) {
+      ctx.beginPath();
+      ctx.moveTo(x, -4);
+      ctx.lineTo(x + 7, -4);
+      ctx.lineTo(x + 3, 4);
+      ctx.lineTo(x - 4, 4);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // ── 真ん中の時計と札 ──
+    const cx = f.x;
+    const cy = f.y;
+    ctx.fillStyle = '#7a0f22';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fbf3e8';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#2a0a12';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#2a0a12';
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      ctx.fillRect(cx + Math.cos(a) * 9 - 0.5, cy + Math.sin(a) * 9 - 0.5, 1.5, 1.5);
+    }
+    const hand = (a: number, len: number, wdt: number, color: string) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = wdt;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(a) * len, cy + Math.sin(a) * len);
+      ctx.stroke();
+    };
+    hand(t * 0.8 - Math.PI / 2, 5, 2, '#2a0a12');
+    hand(t * 6 - Math.PI / 2, 8, 1.5, '#d42f2f');
+    // 「締切」の札（時計の上）
+    ctx.fillStyle = '#d42f2f';
+    ctx.fillRect(cx - 13, cy - 30, 26, 12);
+    ctx.strokeStyle = '#fbf3e8';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(cx - 12.5, cy - 29.5, 25, 11);
+    ctx.fillStyle = '#fff';
+    ctx.font = `bold 9px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('締切', cx, cy - 24);
+  }
+
+  /** 締め切りが近いと、画面の端が赤く脈打つ */
+  private drawDeadlineWarning(game: Game, w: number, h: number): void {
+    if (game.phase !== 'play') return;
+    const d = game.deadlineDistance();
+    if (d > 150) return;
+    const k = (1 - d / 150) * (0.55 + 0.45 * Math.sin(this.t * 8));
+    const ctx = this.ctx;
+    const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.35, w / 2, h / 2, Math.max(w, h) * 0.7);
+    g.addColorStop(0, 'rgba(210,20,40,0)');
+    g.addColorStop(1, `rgba(210,20,40,${0.55 * k})`);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+  }
+
   private drawGoal(game: Game): void {
     const ctx = this.ctx;
     const g = game.goal;
@@ -390,7 +527,7 @@ export class Renderer {
     ctx.font = `bold 9px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('試験会場', g.x + g.w / 2, g.y - 17 + bob);
+    ctx.fillText(game.level.goalLabel ?? '試験会場', g.x + g.w / 2, g.y - 17 + bob);
   }
 
   private drawCoins(game: Game): void {
@@ -571,7 +708,7 @@ export class Renderer {
       const x = mod(i * 190 + 60 - this.cam.x * 0.08 + this.t * 3, this.viewW + 200) - 100;
       this.pixelCloud(x * s, (24 + ((i * 41) % 50)) * s, s);
     }
-    const camY = this.cam.y;
+    const camY = this.cam.y - this.bgOffsetY;
     // 遠景：時計台のある本館
     const base1 = (VIEW_H - 40 - camY * 0.12) * s;
     const off1 = mod(-this.cam.x * 0.12, 520);
@@ -775,7 +912,8 @@ export class Renderer {
     ctx.font = `bold 7px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('過去問', it.w / 2, 5);
+    // 長い文字（エビデンスなど）は紙の幅に収める
+    ctx.fillText(this.kakomonLabel, it.w / 2, 5, it.w - 2);
     ctx.restore();
     if (!it.carried && !it.thrown) {
       // 「つかめる」目印
@@ -819,6 +957,10 @@ export class Renderer {
       ctx.fillText('Z', x + 12 + z * 6, top - 2 - z * 12);
     } else if (e.kind === 'smaho') {
       this.drawSmaho(e, x, y);
+    } else if (e.kind === 'zemi') {
+      this.drawZemi(e, x, y);
+    } else if (e.kind === 'sotsuron') {
+      this.drawSotsuron(e, x, y);
     } else {
       this.drawBed(e, x, y);
     }
@@ -1037,6 +1179,238 @@ export class Renderer {
     }
   }
 
+  /** ゼミ発表（3年）：スライド画面の頭とスーツの体。溜めてから質問弾を飛ばす */
+  private drawZemi(e: Enemy, x: number, y: number): void {
+    const ctx = this.ctx;
+    const charging = e.charge > 0;
+    const jitter = charging ? Math.sin(this.t * 60) * 1.2 : 0;
+    const cx = Math.round(x + jitter);
+    const step = charging ? 0 : Math.floor(e.t * 5) % 2;
+    // 脚
+    ctx.fillStyle = '#1a1626';
+    ctx.fillRect(cx - 5, y - 9, 4, 9 - step);
+    ctx.fillRect(cx + 1, y - 9, 4, 8 + step);
+    ctx.fillStyle = '#2c354f';
+    ctx.fillRect(cx - 4, y - 9, 2, 7 - step);
+    ctx.fillRect(cx + 2, y - 9, 2, 6 + step);
+    ctx.fillStyle = '#1d1d24';
+    ctx.fillRect(cx - 5, y - 2 + (step ? -1 : 0), 4, 2);
+    ctx.fillRect(cx + 1, y - 2, 4, 2);
+    // 体（スーツ＋ネクタイ）
+    ctx.fillStyle = '#1a1626';
+    ctx.fillRect(cx - 8, y - 19, 16, 11);
+    ctx.fillStyle = '#33466b';
+    ctx.fillRect(cx - 7, y - 18, 14, 9);
+    // 白シャツと赤いネクタイ
+    ctx.fillStyle = '#f4f6fa';
+    ctx.fillRect(cx - 2, y - 18, 4, 6);
+    ctx.fillStyle = '#d93848';
+    ctx.fillRect(cx - 1, y - 17, 2, 6);
+    // 指示棒 / マイクを持つ腕
+    const armX = cx + e.dir * 7;
+    ctx.fillStyle = '#33466b';
+    ctx.fillRect(armX - 1, y - 17, 3, 5);
+    ctx.fillStyle = charging ? '#ff5e7a' : '#d8dde8';
+    ctx.fillRect(armX + e.dir * 2, y - 17, e.dir * (charging ? 6 : 4), 1);
+    // 頭＝発表スライド画面
+    const hw = 18;
+    const hh = 14;
+    const hx = cx - hw / 2;
+    const hy = y - e.h - 2;
+    ctx.fillStyle = '#1a1626';
+    ctx.fillRect(hx - 1, hy - 1, hw + 2, hh + 2);
+    ctx.fillStyle = charging ? '#fff0f4' : '#f7f9fc';
+    ctx.fillRect(hx, hy, hw, hh);
+    // スライドのヘッダー帯
+    ctx.fillStyle = charging ? '#c9325c' : '#2f5d8a';
+    ctx.fillRect(hx, hy, hw, 3);
+    // スライドの中の棒グラフ（時間とともに伸び縮み）
+    const pulse = Math.sin(e.t * 4);
+    ctx.fillStyle = '#5c9ce6';
+    ctx.fillRect(hx + 2, hy + 9, 3, 4);
+    ctx.fillStyle = '#73c98d';
+    ctx.fillRect(hx + 6, hy + 7 + (pulse > 0 ? 0 : 1), 3, 6 - (pulse > 0 ? 0 : 1));
+    ctx.fillStyle = '#f28b50';
+    ctx.fillRect(hx + 10, hy + 5, 3, 8);
+    // 右側の赤いレーザーポインター
+    ctx.fillStyle = '#ff385c';
+    ctx.fillRect(hx + 14, hy + 6 + Math.round(Math.sin(e.t * 7) * 2), 2, 2);
+    // 予備動作のプレッシャー記号
+    if (charging) {
+      ctx.fillStyle = '#ffdf5c';
+      ctx.font = `bold 9px ${FONT}`;
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#1a1626';
+      ctx.strokeText('！？', cx, hy - 13);
+      ctx.fillText('！？', cx, hy - 13);
+    }
+    // 名前
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `bold 7px ${FONT}`;
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#1a1626';
+    ctx.strokeText('ゼミ発表', cx, hy - 6);
+    ctx.fillText('ゼミ発表', cx, hy - 6);
+  }
+
+  /** 卒論モンスター（4年）：分厚い卒論の巨大な塊＋赤ペン。耐久 2 */
+  private drawSotsuron(e: Enemy, x: number, y: number): void {
+    const ctx = this.ctx;
+    const charging = e.charge > 0;
+    const hurt = e.hitFlash > 0;
+    const wobble = hurt ? Math.sin(this.t * 80) * 2 : charging ? Math.sin(this.t * 50) * 1 : 0;
+    const stomp = charging ? 0 : Math.abs(Math.sin(e.t * 4)) * 1.5;
+    const cx = Math.round(x + wobble);
+    const step = charging ? 0 : Math.floor(e.t * 4) % 2;
+    // 脚（ドシドシ）
+    ctx.fillStyle = '#1a1626';
+    ctx.fillRect(cx - 11, y - 8, 7, 8 - step);
+    ctx.fillRect(cx + 4, y - 8, 7, 7 + step);
+    ctx.fillStyle = '#3a3240';
+    ctx.fillRect(cx - 10, y - 7, 5, 5 - step);
+    ctx.fillRect(cx + 5, y - 7, 5, 4 + step);
+    // 本体＝分厚い卒論の束
+    const bw = e.w;
+    const bh = e.h - 7;
+    const bx = cx - bw / 2;
+    const by = Math.round(y - e.h - stomp);
+    // 外枠
+    ctx.fillStyle = '#1a1626';
+    roundRect(ctx, bx - 1, by - 1, bw + 2, bh + 2, 3);
+    // 白い原稿用紙（ダメージ直後は白フラッシュ）
+    const flash = hurt && Math.floor(this.t * 30) % 2 === 0;
+    ctx.fillStyle = flash ? '#ffffff' : '#f7f3e8';
+    roundRect(ctx, bx, by, bw, bh, 2);
+    // 紙の重なり（右側の厚みと下端の層）
+    ctx.fillStyle = '#d9d1be';
+    ctx.fillRect(bx + 5, by + bh - 3, bw - 6, 2);
+    ctx.fillRect(bx + bw - 3, by + 2, 2, bh - 4);
+    ctx.fillStyle = '#c4baa3';
+    for (let py = by + 5; py < by + bh - 4; py += 5) {
+      ctx.fillRect(bx + bw - 3, py, 2, 1);
+    }
+    // 左端の黒い製本テープ（背表紙）
+    ctx.fillStyle = '#252330';
+    ctx.fillRect(bx, by, 6, bh);
+    ctx.fillStyle = '#474359';
+    ctx.fillRect(bx + 1, by + 2, 1, bh - 4);
+    // 睨む目（HP が減るとより赤く怒る）
+    const eyeY = by + 7;
+    const eyeShift = e.dir * 2;
+    ctx.fillStyle = '#1a1626';
+    ctx.fillRect(cx - 6 + eyeShift, eyeY, 5, 4);
+    ctx.fillRect(cx + 3 + eyeShift, eyeY, 5, 4);
+    ctx.fillStyle = e.hp < e.maxHp || charging ? '#ff334b' : '#d92638';
+    ctx.fillRect(cx - 5 + eyeShift, eyeY + 1, 3, 2);
+    ctx.fillRect(cx + 4 + eyeShift, eyeY + 1, 3, 2);
+    // 眉（怒り）
+    ctx.fillStyle = '#1a1626';
+    ctx.fillRect(cx - 6 + eyeShift, eyeY - 1, 4, 1);
+    ctx.fillRect(cx + 4 + eyeShift, eyeY - 1, 4, 1);
+    // タイトル「卒論」
+    ctx.fillStyle = '#2b2433';
+    ctx.font = `bold 10px ${FONT}`;
+    ctx.fillText('卒論', cx + 2, by + 20);
+    // ダメージが入っているときは赤ペンの修正線が入る
+    if (e.hp < e.maxHp) {
+      ctx.strokeStyle = '#e62e42';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(bx + 8, by + 25);
+      ctx.lineTo(bx + bw - 4, by + 14);
+      ctx.moveTo(bx + 10, by + 14);
+      ctx.lineTo(bx + bw - 6, by + 27);
+      ctx.stroke();
+    }
+    // 手に持つ巨大な赤ペン（溜め中は振りかぶる）
+    ctx.save();
+    const penX = cx + e.dir * (bw / 2 + 1);
+    const penY = by + 16;
+    ctx.translate(penX, penY);
+    const angle = charging ? e.dir * -1.05 : e.dir * 0.35 + Math.sin(e.t * 4) * 0.08;
+    ctx.rotate(angle);
+    ctx.fillStyle = '#1a1626';
+    ctx.fillRect(-3, -13, 6, 20);
+    ctx.fillStyle = charging ? '#ff4757' : '#d92b3a';
+    ctx.fillRect(-2, -12, 4, 14);
+    ctx.fillStyle = '#fff3f3';
+    ctx.fillRect(-2, -8, 4, 2);
+    // ペン先
+    ctx.fillStyle = '#ff6b7a';
+    ctx.fillRect(-1, 2, 2, 4);
+    ctx.restore();
+    // 頭上の HP ドット（耐久 2 が一目でわかる）
+    for (let i = 0; i < e.maxHp; i++) {
+      const dx = cx - ((e.maxHp - 1) * 7) / 2 + i * 7;
+      ctx.fillStyle = '#1a1626';
+      ctx.fillRect(dx - 3, by - 14, 6, 4);
+      ctx.fillStyle = i < e.hp ? '#ff4d5a' : '#555466';
+      ctx.fillRect(dx - 2, by - 13, 4, 2);
+    }
+    // 名前
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `bold 7px ${FONT}`;
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#1a1626';
+    ctx.strokeText(charging ? '要修正！' : '卒論モンスター', cx, by - 6);
+    ctx.fillText(charging ? '要修正！' : '卒論モンスター', cx, by - 6);
+  }
+
+  /** 敵が飛ばす弾（質問弾・赤ペン添削） */
+  private drawProjectiles(game: Game): void {
+    const ctx = this.ctx;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const q of game.projectiles) {
+      const cx = Math.round(q.x + q.w / 2);
+      const cy = Math.round(q.y + q.h / 2);
+      if (q.kind === 'question') {
+        // 質問弾：プレッシャーを帯びた吹き出し
+        const pad = q.label.length > 2 ? 12 : 7;
+        const bw = pad * 2;
+        const bh = 12;
+        const glow = 0.25 + 0.15 * Math.sin(this.t * 14);
+        ctx.fillStyle = `rgba(148,118,255,${glow})`;
+        roundRect(ctx, cx - bw / 2 - 2, cy - bh / 2 - 2, bw + 4, bh + 4, 5);
+        ctx.fillStyle = '#251a4a';
+        roundRect(ctx, cx - bw / 2 - 1, cy - bh / 2 - 1, bw + 2, bh + 2, 4);
+        ctx.fillStyle = '#fff9ff';
+        roundRect(ctx, cx - bw / 2, cy - bh / 2, bw, bh, 3);
+        // 吹き出しのしっぽ（進行方向の後ろ側）
+        const tailDir = q.vx >= 0 ? -1 : 1;
+        ctx.fillStyle = '#fff9ff';
+        ctx.fillRect(cx + tailDir * (bw / 2), cy, 2, 2);
+        ctx.fillStyle = '#5a2ca0';
+        ctx.font = `bold 6px ${FONT}`;
+        ctx.fillText(q.label, cx, cy + 0.5);
+      } else {
+        // 赤ペン添削弾：回転しながら降ってくる赤い添削札
+        const spin = Math.sin(this.t * 10 + q.x * 0.05) * 0.22;
+        // 赤インクの残像
+        ctx.fillStyle = 'rgba(255,68,85,0.45)';
+        ctx.fillRect(Math.round(cx - q.vx * 0.03) - 2, Math.round(cy - q.vy * 0.03) - 2, 4, 4);
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(spin);
+        const bw = q.label.length > 1 ? 26 : 14;
+        const bh = 12;
+        ctx.fillStyle = '#4a0d16';
+        roundRect(ctx, -bw / 2 - 1, -bh / 2 - 1, bw + 2, bh + 2, 3);
+        ctx.fillStyle = '#ff3b4f';
+        roundRect(ctx, -bw / 2, -bh / 2, bw, bh, 2);
+        ctx.fillStyle = '#fff5f5';
+        ctx.fillRect(-bw / 2 + 1, -bh / 2 + 1, bw - 2, bh - 2);
+        ctx.strokeStyle = '#e02438';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(-bw / 2 + 1.5, -bh / 2 + 1.5, bw - 3, bh - 3);
+        ctx.fillStyle = '#d61c30';
+        ctx.font = `bold 6px ${FONT}`;
+        ctx.fillText(q.label, 0, 0.5);
+        ctx.restore();
+      }
+    }
+  }
+
   private drawPlayer(p: Player): void {
     const ctx = this.ctx;
     let pose: PlayerPose;
@@ -1134,6 +1508,7 @@ export class Renderer {
     // 背景はキャンパスをゆっくり流す
     this.cam.x += dt * 14;
     this.cam.y = 168;
+    this.bgOffsetY = 0;
     this.drawCampusSpring(cw, ch);
     ctx.save();
     ctx.setTransform(this.scale, 0, 0, this.scale, -this.cam.x * this.scale, -this.cam.y * this.scale);
@@ -1325,6 +1700,18 @@ export class Renderer {
     // タイム
     ctx.fillStyle = '#fff';
     ctx.fillText(formatTime(game.time), x + 252, 23);
+    // 締め切りまでの残り時間
+    if (game.deadline) {
+      const left = game.deadlineLeft();
+      const blink = left < 30 && Math.floor(this.t * 4) % 2 === 0;
+      ctx.fillStyle = 'rgba(90,10,24,0.7)';
+      roundRect(ctx, x, 42, 112, 22, 6);
+      ctx.fillStyle = blink ? '#ffffff' : '#ff8a8a';
+      ctx.font = `bold 11px ${FONT}`;
+      ctx.fillText('締切まで', x + 8, 53);
+      ctx.font = `bold 13px ${FONT}`;
+      ctx.fillText(formatTime(Math.ceil(left * 10) / 10), x + 58, 53);
+    }
 
     // 右上のボタン
     this.hudButtons = [];
@@ -1482,6 +1869,21 @@ export class Renderer {
       ctx.strokeText(`リザルトで −${GRADING.creditsLostPerFall}単位`, w / 2, h / 2 + 4);
       ctx.fillStyle = '#ff9a9a';
       ctx.fillText(`リザルトで −${GRADING.creditsLostPerFall}単位`, w / 2, h / 2 + 4);
+    } else if (game.phase === 'overdue') {
+      const k = Math.min(1, game.phaseTime / 0.2);
+      ctx.fillStyle = `rgba(60,0,12,${0.6 * k})`;
+      ctx.fillRect(0, 0, w, h);
+      ctx.font = `bold ${Math.round(28 + 8 * (1 - k))}px ${FONT}`;
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = '#1a1626';
+      ctx.strokeText('締め切りオーバー！', w / 2, h / 2 - 30);
+      ctx.fillStyle = '#ff6a7a';
+      ctx.fillText('締め切りオーバー！', w / 2, h / 2 - 30);
+      ctx.font = `bold 16px ${FONT}`;
+      ctx.lineWidth = 5;
+      ctx.strokeText(`${game.level.name}をはじめからやり直し`, w / 2, h / 2 + 8);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(`${game.level.name}をはじめからやり直し`, w / 2, h / 2 + 8);
     } else if (game.phase === 'clear') {
       this.drawResult(game, w, h);
     }
@@ -2004,8 +2406,10 @@ export class Renderer {
 }
 
 export function formatTime(t: number): string {
-  const m = Math.floor(t / 60);
-  const s = t - m * 60;
+  // 先に 0.1 秒単位へ丸める（59.96 秒が「0:60.0」にならないように）
+  const tenths = Math.round(t * 10);
+  const m = Math.floor(tenths / 600);
+  const s = (tenths - m * 600) / 10;
   return `${m}:${s.toFixed(1).padStart(4, '0')}`;
 }
 

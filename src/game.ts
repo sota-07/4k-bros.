@@ -62,7 +62,46 @@ export const P = {
   /** 寝坊の足場：鳴ってから消えるまで / 消えてから戻るまで */
   alarmRing: 0.7,
   alarmGone: 2.5,
+  /** ゼミ発表（3年）：反応範囲・質問弾の速さ・発射間隔・予備動作 */
+  zemiRangeX: 160,
+  zemiRangeY: 72,
+  zemiShotSpeed: 120,
+  zemiCooldown: 2.0,
+  zemiCharge: 0.45,
+  /** 卒論モンスター（4年）：反応範囲・赤ペン弾の軌道・発射間隔・予備動作 */
+  sotsuronRangeX: 200,
+  sotsuronRangeY: 96,
+  sotsuronShotMinVx: 75,
+  sotsuronShotMaxVx: 155,
+  sotsuronShotVy: -220,
+  sotsuronShotGravity: 420,
+  sotsuronCooldown: 2.3,
+  sotsuronCharge: 0.55,
 };
+
+/**
+ * 締め切り：道筋に直角な「ライン」が迫ってくる。ラインが通り過ぎた後ろ側はぜんぶアウト。
+ * reach はラインの片側の長さ（px）。overdueTime は「締め切りオーバー」を見せてからやり直すまでの時間
+ */
+export const DEADLINE = { reach: 7 * TILE, overdueTime: 2.4 };
+
+/** 締め切りのラインの先頭：位置 (x, y)、進む向き (ux, uy)、いまいる区間の番号（pts の終点側） */
+export interface DeadlineFront {
+  x: number;
+  y: number;
+  ux: number;
+  uy: number;
+  seg: number;
+}
+
+/** 締め切りが通る道（px の折れ線）と、各点までの道のり */
+export interface DeadlineTrack {
+  pts: { x: number; y: number }[];
+  cum: number[];
+  total: number;
+  /** この秒数でゴールに着く */
+  time: number;
+}
 
 /** 酒：取ると虹色に光って運動神経がよくなり、そのあと酔って、最後に吐くかの抽選 */
 export const SAKE = {
@@ -145,8 +184,10 @@ export interface Item extends Body {
   carried: boolean;
 }
 
+export type EnemyKind = 'suima' | 'smaho' | 'bed' | 'zemi' | 'sotsuron';
+
 export interface Enemy {
-  kind: 'suima' | 'smaho' | 'bed';
+  kind: EnemyKind;
   x: number;
   y: number;
   w: number;
@@ -157,6 +198,20 @@ export interface Enemy {
   maxX: number;
   dir: 1 | -1;
   alive: boolean;
+  hp: number;
+  maxHp: number;
+  /** 次の弾を撃つまでの残り時間 */
+  fireCooldown: number;
+  /** 発射直前の予備動作（> 0 の間は溜めている） */
+  charge: number;
+  /** ダメージを受けた直後の点滅時間 */
+  hitFlash: number;
+  /** 発射した回数（弾の文字を切り替える用） */
+  shotCount: number;
+  /** 乗っている寝坊の足場（足場が消えると一緒に落ちる） */
+  ride: AlarmPlatform | null;
+  /** 足場ごと落ちているときの落下速度 */
+  fallVy: number;
   t: number;
 }
 
@@ -167,6 +222,25 @@ export interface Sake {
   taken: boolean;
 }
 
+export type ProjectileKind = 'question' | 'redpen';
+
+/** 敵が飛ばす弾（質問弾・赤ペン添削） */
+export interface Projectile {
+  kind: ProjectileKind;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  vx: number;
+  vy: number;
+  gravity: number;
+  life: number;
+  maxLife: number;
+  label: string;
+}
+
+const ZEMI_LABELS = ['？', '根拠は？', 'なぜ？', '先行研究は？'] as const;
+const REDPEN_LABELS = ['要修正', 'やり直し', '×', '再提出'] as const;
 export interface Coin {
   required: boolean;
   x: number;
@@ -203,7 +277,7 @@ export interface Particle {
   text?: string;
 }
 
-export type Phase = 'intro' | 'play' | 'fall' | 'clear';
+export type Phase = 'intro' | 'play' | 'fall' | 'overdue' | 'clear';
 
 const INTRO_TIME = 1.8;
 const FALL_TIME = 0.8;
@@ -238,6 +312,8 @@ export interface ResultView {
 
 export class Game {
   phase: Phase = 'intro';
+  /** 締め切り（ないステージは null） */
+  readonly deadline: DeadlineTrack | null;
   phaseTime = 0;
   time = 0;
   /** 被弾と転落の記録（起きた順） */
@@ -246,6 +322,7 @@ export class Game {
   platforms: AlarmPlatform[] = [];
   items: Item[] = [];
   enemies: Enemy[] = [];
+  projectiles: Projectile[] = [];
   coins: Coin[] = [];
   sakes: Sake[] = [];
   checkpoints: Checkpoint[] = [];
@@ -263,6 +340,7 @@ export class Game {
 
   /** 抽選に使う乱数（テストでは固定の値を入れる） */
   constructor(readonly level: Level, private readonly rng: () => number = Math.random) {
+    this.deadline = level.deadline ? makeDeadlineTrack(level.deadline.path, level.deadline.time) : null;
     this.reset();
   }
 
@@ -271,6 +349,7 @@ export class Game {
     const L = this.level;
     this.items = [];
     this.enemies = [];
+    this.projectiles = [];
     this.coins = [];
     this.sakes = [];
     this.checkpoints = [];
@@ -320,10 +399,20 @@ export class Game {
         case 'sake':
           this.sakes.push({ x: px + TILE / 2, y: py + TILE / 2, taken: false });
           break;
+        case 'zemi':
+          this.enemies.push(makeEnemy('zemi', px + TILE / 2, py + TILE, e.minX * TILE, (e.maxX + 1) * TILE));
+          break;
+        case 'sotsuron':
+          this.enemies.push(makeEnemy('sotsuron', px + TILE / 2, py + TILE, e.minX * TILE, (e.maxX + 1) * TILE));
+          break;
         case 'goal':
           this.goal = { x: px + TILE / 2 - 14, y: py + TILE - 40, w: 28, h: 40 };
           break;
       }
+    }
+    // 寝坊の足場の上に置いた敵は、その足場に乗せる
+    for (const e of this.enemies) {
+      e.ride = this.platforms.find((pl) => pl.y === e.baseY && e.baseX >= pl.x && e.baseX <= pl.x + pl.w) ?? null;
     }
     this.spawnPlayer();
     this.phase = 'intro';
@@ -404,8 +493,12 @@ export class Game {
         // 吹っ飛んでいる・吐いているあいだは操作できない
         if (p.hurt > 0 || p.vomiting > 0) this.updatePlayer(dt, emptyInput(), () => false);
         else this.updatePlayer(dt, input, pressed);
+        if (this.phase === 'play' && this.caughtByDeadline()) this.overdue();
         break;
       }
+      case 'overdue':
+        if (this.phaseTime > DEADLINE.overdueTime) this.reset();
+        break;
       case 'fall':
         if (this.phaseTime > FALL_TIME) this.respawnAfterFall();
         break;
@@ -422,6 +515,7 @@ export class Game {
 
     this.updateItems(dt);
     this.updateEnemies(dt);
+    this.updateProjectiles(dt);
     this.updatePlatforms(dt);
     this.updateParticles(dt);
     this.prev = { ...input };
@@ -739,11 +833,12 @@ export class Game {
     if (overlap(p, this.goal)) this.finish();
   }
 
-  /** 敵に当たった：吹っ飛んで被弾回数 +1（死なない） */
-  private takeHit(e: Enemy): void {
+  /** 敵や弾に当たった：吹っ飛んで被弾回数 +1（死なない） */
+  private takeHit(e: Enemy | null, fromX?: number): void {
     const p = this.player;
     this.penalties.push('hit');
-    const dir = p.x + p.w / 2 < e.x ? -1 : 1;
+    const srcX = fromX ?? (e ? e.x : null);
+    const dir = srcX !== null ? (p.x + p.w / 2 < srcX ? -1 : 1) : -p.facing;
     p.vx = dir * P.hurtKnockX;
     p.vy = -P.hurtKnockY;
     p.remX = p.remY = 0;
@@ -755,7 +850,7 @@ export class Game {
     this.dropCarried();
     this.shake = 0.25;
     this.scatterCredits(p.x + p.w / 2, p.y + p.h / 2, 5);
-    if (e.kind === 'bed') {
+    if (e?.kind === 'bed') {
       // 二度寝ベッド：触ったら爆発して消える
       this.explodeBed(e);
       this.popText(e.x, e.y - e.h - 8, '二度寝！', '#ff8a8a');
@@ -840,6 +935,93 @@ export class Game {
     return SAKE.sway * (Math.sin(t * 1.9) + 0.7 * Math.sin(t * 4.7 + 1)) / 1.7;
   }
 
+  // ───────────── 締め切り ─────────────
+
+  /** 締め切りのラインの先頭（ラインの真ん中の点と、進む向き） */
+  deadlineFront(): DeadlineFront | null {
+    const d = this.deadline;
+    if (!d) return null;
+    return frontAt(d, d.total * Math.min(1, this.time / d.time));
+  }
+
+  /** 締め切りのラインの真ん中がいまいる場所（px） */
+  deadlinePos(): { x: number; y: number } | null {
+    const f = this.deadlineFront();
+    return f ? { x: f.x, y: f.y } : null;
+  }
+
+  /** 締め切りがゴールに着くまでの残り秒数 */
+  deadlineLeft(): number {
+    return this.deadline ? Math.max(0, this.deadline.time - this.time) : Infinity;
+  }
+
+  /** 主人公（の中心）と締め切りのラインの距離（px）。後ろ側に入っていれば 0。締め切りがないステージは Infinity */
+  deadlineDistance(): number {
+    const f = this.deadlineFront();
+    if (!f) return Infinity;
+    const p = this.player;
+    const cx = p.x + p.w / 2;
+    const cy = p.y + p.h / 2;
+    if (this.inDeadlineZone(cx, cy)) return 0;
+    // ラインは向き (ux, uy) に直角で、長さ 2 * reach
+    const along = (cx - f.x) * f.ux + (cy - f.y) * f.uy;
+    const side = Math.abs(-(cx - f.x) * f.uy + (cy - f.y) * f.ux);
+    return Math.hypot(along, Math.max(0, side - DEADLINE.reach));
+  }
+
+  /**
+   * 点 (x, y) が締め切りの後ろ側（もう通り過ぎたところ）か。
+   * 通り過ぎた道筋から reach 以内で、かつラインより後ろ。
+   */
+  inDeadlineZone(x: number, y: number): boolean {
+    const d = this.deadline;
+    const f = this.deadlineFront();
+    if (!d || !f) return false;
+    if ((x - f.x) * f.ux + (y - f.y) * f.uy > 0) return false; // ラインより前
+    const R = DEADLINE.reach;
+    for (let i = 1; i <= f.seg; i++) {
+      const a = d.pts[i - 1]!;
+      const b = i === f.seg ? f : d.pts[i]!;
+      const len = Math.hypot(b.x - a.x, b.y - a.y);
+      if (len > 0) {
+        const ux = (b.x - a.x) / len;
+        const uy = (b.y - a.y) / len;
+        const t = (x - a.x) * ux + (y - a.y) * uy;
+        const q = -(x - a.x) * uy + (y - a.y) * ux;
+        // 最初の区間は、スタートより手前もぜんぶ後ろ側
+        if ((t >= 0 || i === 1) && t <= len && Math.abs(q) <= R) return true;
+      }
+      // 曲がり角
+      if (i < f.seg && Math.hypot(x - d.pts[i]!.x, y - d.pts[i]!.y) <= R) return true;
+    }
+    return false;
+  }
+
+  /** 締め切りのラインに触れた（体のどこかが後ろ側に入った）、または時間切れ（締め切りがゴールに着いた） */
+  private caughtByDeadline(): boolean {
+    const d = this.deadline;
+    if (!d) return false;
+    if (this.time >= d.time) return true;
+    const p = this.player;
+    const pts: [number, number][] = [
+      [p.x + p.w / 2, p.y + p.h / 2],
+      [p.x, p.y],
+      [p.x + p.w, p.y],
+      [p.x, p.y + p.h],
+      [p.x + p.w, p.y + p.h],
+    ];
+    return pts.some(([x, y]) => this.inDeadlineZone(x, y));
+  }
+
+  /** 締め切りに捕まった：少し見せてから、ステージを最初からやり直す */
+  private overdue(): void {
+    const p = this.player;
+    this.dropCarried();
+    this.shake = 0.4;
+    this.burst(p.x + p.w / 2, p.y + p.h / 2, 26, '#ff5a6a');
+    this.setPhase('overdue');
+  }
+
   /** 穴・トゲ：チェックポイントに戻されて、被弾 2 回分 */
   private fall(): void {
     const p = this.player;
@@ -885,10 +1067,18 @@ export class Game {
       pl.state = 'idle';
       pl.t = 0;
     }
+    this.projectiles = [];
     for (const e of this.enemies) {
       e.alive = true;
+      e.hp = e.maxHp;
       e.x = e.baseX;
       e.y = e.baseY;
+      e.dir = -1;
+      e.fireCooldown = initialFireCooldown(e.kind);
+      e.charge = 0;
+      e.hitFlash = 0;
+      e.shotCount = 0;
+      e.fallVy = 0;
       e.t = 0;
     }
     this.spawnPlayer();
@@ -930,28 +1120,38 @@ export class Game {
       if (it.thrown && Math.abs(it.vx) < 20 && grounded) it.thrown = false;
       if (it.thrown) {
         for (const e of this.enemies) {
-          if (e.alive && overlap(it, enemyBox(e))) {
+          if (e.alive && e.hitFlash <= 0 && overlap(it, enemyBox(e))) {
             if (e.kind === 'bed') {
               // ベッドは投げた物でも爆発する（被弾しない）
               this.explodeBed(e);
               it.vx = -it.vx * 0.4;
               it.vy = -140;
+              it.thrown = false;
               this.popText(e.x, e.y - e.h - 8, 'ドカン！', '#ffffff');
               break;
             }
-            e.alive = false;
+            e.hp -= 1;
             it.vx = -it.vx * 0.4;
             it.vy = -140;
+            it.thrown = false;
             // ドリンクは当たったらなくなる（飲ませた）
             if (it.kind !== 'kakomon') {
               it.consumed = true;
               this.burst(it.x + it.w / 2, it.y + it.h / 2, 10, it.kind === 'energy' ? '#7dff9a' : '#ffb347');
             }
-            this.shake = 0.15;
-            const color = e.kind === 'suima' ? '#b9a6ff' : '#9fe0ff';
-            const text = e.kind === 'suima' ? '目が覚めた！' : '画面オフ！';
-            this.burst(e.x, e.y - e.h / 2, 18, color);
-            this.popText(e.x, e.y - e.h - 6, text, '#ffffff');
+            if (e.hp > 0) {
+              e.hitFlash = 0.28;
+              this.shake = 0.12;
+              this.burst(e.x, e.y - e.h / 2, 10, '#fff7e6');
+              this.popText(e.x, e.y - e.h - 6, `修正中…！（あと${e.hp}）`, '#ffe6a3');
+            } else {
+              e.alive = false;
+              this.shake = e.kind === 'sotsuron' ? 0.22 : 0.15;
+              const defeat = DEFEAT_FX[e.kind];
+              this.burst(e.x, e.y - e.h / 2, e.kind === 'sotsuron' ? 28 : 18, defeat.color);
+              if (e.kind === 'sotsuron') this.burst(e.x, e.y - e.h / 2, 14, '#fff9eb');
+              this.popText(e.x, e.y - e.h - 6, defeat.text, '#ffffff');
+            }
             break;
           }
         }
@@ -966,18 +1166,150 @@ export class Game {
   }
 
   private updateEnemies(dt: number): void {
+    const p = this.player;
     for (const e of this.enemies) {
       e.t += dt;
+      if (e.alive && this.updateRider(e, dt)) continue;
       if (!e.alive || e.kind === 'bed') continue;
-      e.x += e.dir * (e.kind === 'smaho' ? 26 : 22) * dt;
-      if (e.x + e.w / 2 > e.maxX) {
-        e.x = e.maxX - e.w / 2;
-        e.dir = -1;
-      } else if (e.x - e.w / 2 < e.minX) {
-        e.x = e.minX + e.w / 2;
-        e.dir = 1;
+      e.hitFlash = Math.max(0, e.hitFlash - dt);
+      if (e.kind === 'suima' || e.kind === 'smaho') {
+        this.patrolEnemy(e, e.kind === 'smaho' ? 26 : 22, dt);
+      } else {
+        const isZemi = e.kind === 'zemi';
+        const rangeX = isZemi ? P.zemiRangeX : P.sotsuronRangeX;
+        const rangeY = isZemi ? P.zemiRangeY : P.sotsuronRangeY;
+        const dx = p.x + p.w / 2 - e.x;
+        const dy = p.y + p.h / 2 - (e.y - e.h / 2);
+        const inRange = this.phase === 'play' && Math.abs(dx) <= rangeX && Math.abs(dy) <= rangeY;
+        if (e.charge > 0) {
+          if (dx !== 0) e.dir = dx > 0 ? 1 : -1;
+          e.charge -= dt;
+          if (e.charge <= 0) {
+            e.charge = 0;
+            this.fireEnemyProjectile(e, dx);
+            e.fireCooldown = isZemi ? P.zemiCooldown : P.sotsuronCooldown;
+          }
+        } else {
+          e.fireCooldown = Math.max(0, e.fireCooldown - dt);
+          if (inRange && e.fireCooldown <= 0) {
+            if (dx !== 0) e.dir = dx > 0 ? 1 : -1;
+            e.charge = isZemi ? P.zemiCharge : P.sotsuronCharge;
+          } else {
+            this.patrolEnemy(e, isZemi ? 18 : 14, dt);
+          }
+        }
       }
     }
+  }
+
+  /**
+   * 寝坊の足場に乗っている敵：足場が消えたら一緒に落ち、足場が戻ったら元の場所に戻る。
+   * 落ちている（戻れない）あいだは true を返す
+   */
+  private updateRider(e: Enemy, dt: number): boolean {
+    const pl = e.ride;
+    if (!pl) return false;
+    const away = e.fallVy > 0;
+    if (pl.state === 'gone') {
+      if (e.y < (this.level.height + 4) * TILE) {
+        e.fallVy = Math.min(e.fallVy + P.gravity * dt, P.maxFall) || 1;
+        e.y += e.fallVy * dt;
+      }
+      e.charge = 0;
+      return true;
+    }
+    if (!away) return false;
+    // 足場が戻った：元の場所に戻す（主人公と重なるときは、離れるまで待つ）
+    if (overlap(this.player, { x: e.baseX - e.w / 2, y: e.baseY - e.h, w: e.w, h: e.h })) return true;
+    e.x = e.baseX;
+    e.y = e.baseY;
+    e.fallVy = 0;
+    e.dir = -1;
+    e.charge = 0;
+    e.fireCooldown = initialFireCooldown(e.kind);
+    this.burst(e.x, e.y - e.h / 2, 8, '#ffffff');
+    return false;
+  }
+
+  private patrolEnemy(e: Enemy, speed: number, dt: number): void {
+    if (e.maxX - e.minX <= e.w) return;
+    e.x += e.dir * speed * dt;
+    if (e.x + e.w / 2 > e.maxX) {
+      e.x = e.maxX - e.w / 2;
+      e.dir = -1;
+    } else if (e.x - e.w / 2 < e.minX) {
+      e.x = e.minX + e.w / 2;
+      e.dir = 1;
+    }
+  }
+
+  private fireEnemyProjectile(e: Enemy, dx: number): void {
+    const dir: 1 | -1 = dx === 0 ? e.dir : dx > 0 ? 1 : -1;
+    if (e.kind === 'zemi') {
+      const label = ZEMI_LABELS[e.shotCount % ZEMI_LABELS.length]!;
+      e.shotCount += 1;
+      const w = 10;
+      const h = 10;
+      this.projectiles.push({
+        kind: 'question',
+        x: e.x + dir * (e.w / 2 + 2) - w / 2,
+        y: e.y - e.h + 10,
+        w,
+        h,
+        vx: dir * P.zemiShotSpeed,
+        vy: 0,
+        gravity: 0,
+        life: 2.2,
+        maxLife: 2.2,
+        label,
+      });
+      this.burst(e.x + dir * (e.w / 2), e.y - e.h + 12, 4, '#c7b8ff');
+    } else if (e.kind === 'sotsuron') {
+      const label = REDPEN_LABELS[e.shotCount % REDPEN_LABELS.length]!;
+      e.shotCount += 1;
+      const w = 12;
+      const h = 10;
+      const flightTime = (-2 * P.sotsuronShotVy) / P.sotsuronShotGravity;
+      const speed = Math.max(P.sotsuronShotMinVx, Math.min(P.sotsuronShotMaxVx, Math.abs(dx) / flightTime));
+      this.projectiles.push({
+        kind: 'redpen',
+        x: e.x + dir * (e.w / 2 + 2) - w / 2,
+        y: e.y - e.h + 12,
+        w,
+        h,
+        vx: dir * speed,
+        vy: P.sotsuronShotVy,
+        gravity: P.sotsuronShotGravity,
+        life: 2.6,
+        maxLife: 2.6,
+        label,
+      });
+      this.burst(e.x + dir * (e.w / 2), e.y - e.h + 12, 6, '#ff6b6b');
+    }
+  }
+
+  private updateProjectiles(dt: number): void {
+    const p = this.player;
+    const playerBox = shrink(p, 2);
+    const keep: Projectile[] = [];
+    for (const q of this.projectiles) {
+      q.life -= dt;
+      if (q.life <= 0) continue;
+      q.vy += q.gravity * dt;
+      q.x += q.vx * dt;
+      q.y += q.vy * dt;
+      if (this.solidRect(q.x, q.y, q.w, q.h)) {
+        this.burst(q.x + q.w / 2, q.y + q.h / 2, 5, q.kind === 'redpen' ? '#ff6b6b' : '#b7a6ff');
+        continue;
+      }
+      if (this.phase === 'play' && p.invuln <= 0 && overlap(playerBox, q)) {
+        this.takeHit(null, q.x + q.w / 2);
+        this.burst(q.x + q.w / 2, q.y + q.h / 2, 6, q.kind === 'redpen' ? '#ff6b6b' : '#b7a6ff');
+        continue;
+      }
+      keep.push(q);
+    }
+    this.projectiles = keep;
   }
 
   private updateParticles(dt: number): void {
@@ -1011,7 +1343,7 @@ export class Game {
     const cx = p.x + p.w / 2;
     const cy = p.y + p.h / 2;
     for (const e of this.enemies) {
-      if (!e.alive || e.kind !== 'smaho') continue;
+      if (!e.alive || e.kind !== 'smaho' || e.fallVy > 0) continue;
       const dx = e.x - cx;
       const dy = e.y - e.h / 2 - cy;
       if (Math.abs(dx) > P.pullRange || Math.abs(dy) > 56) continue;
@@ -1128,10 +1460,74 @@ export class Game {
   }
 }
 
-function makeEnemy(kind: Enemy['kind'], cx: number, bottom: number, minX: number, maxX: number): Enemy {
-  const w = kind === 'suima' ? 24 : kind === 'bed' ? 34 : 14;
-  const h = kind === 'suima' ? 28 : kind === 'bed' ? 15 : 30;
-  return { kind, x: cx, y: bottom, w, h, baseX: cx, baseY: bottom, minX, maxX, dir: -1, alive: true, t: 0 };
+const DEFEAT_FX: Record<EnemyKind, { color: string; text: string }> = {
+  suima: { color: '#b9a6ff', text: '目が覚めた！' },
+  smaho: { color: '#9fe0ff', text: '画面オフ！' },
+  bed: { color: '#ffb347', text: 'ドカン！' },
+  zemi: { color: '#8be8ff', text: '論破！' },
+  sotsuron: { color: '#ff8a8a', text: '提出完了！' },
+};
+
+function initialFireCooldown(kind: EnemyKind): number {
+  if (kind === 'zemi') return 0.5;
+  if (kind === 'sotsuron') return 0.6;
+  return 0;
+}
+
+function makeEnemy(kind: EnemyKind, cx: number, bottom: number, minX: number, maxX: number): Enemy {
+  const size: Record<EnemyKind, { w: number; h: number; hp: number }> = {
+    suima: { w: 24, h: 28, hp: 1 },
+    smaho: { w: 14, h: 30, hp: 1 },
+    bed: { w: 34, h: 15, hp: 1 },
+    zemi: { w: 18, h: 30, hp: 1 },
+    sotsuron: { w: 32, h: 40, hp: 2 },
+  };
+  const s = size[kind];
+  return {
+    kind,
+    x: cx,
+    y: bottom,
+    w: s.w,
+    h: s.h,
+    baseX: cx,
+    baseY: bottom,
+    minX,
+    maxX,
+    dir: -1,
+    alive: true,
+    hp: s.hp,
+    maxHp: s.hp,
+    fireCooldown: initialFireCooldown(kind),
+    charge: 0,
+    hitFlash: 0,
+    shotCount: 0,
+    ride: null,
+    fallVy: 0,
+    t: 0,
+  };
+}
+
+function makeDeadlineTrack(path: [number, number][], time: number): DeadlineTrack {
+  const pts = path.map(([tx, ty]) => ({ x: tx * TILE + TILE / 2, y: ty * TILE + TILE / 2 }));
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1]! + Math.hypot(pts[i]!.x - pts[i - 1]!.x, pts[i]!.y - pts[i - 1]!.y));
+  return { pts, cum, total: cum[cum.length - 1]!, time };
+}
+
+/** 道のり s の地点と、そこでの進む向き */
+function frontAt(d: DeadlineTrack, s: number): DeadlineFront {
+  for (let i = 1; i < d.pts.length; i++) {
+    if (s <= d.cum[i]! || i === d.pts.length - 1) {
+      const a = d.pts[i - 1]!;
+      const b = d.pts[i]!;
+      const len = d.cum[i]! - d.cum[i - 1]!;
+      const t = len > 0 ? clamp((s - d.cum[i - 1]!) / len, 0, 1) : 0;
+      const ux = len > 0 ? (b.x - a.x) / len : 1;
+      const uy = len > 0 ? (b.y - a.y) / len : 0;
+      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, ux, uy, seg: i };
+    }
+  }
+  return { ...d.pts[0]!, ux: 1, uy: 0, seg: 1 };
 }
 
 /** 敵の当たり判定（x は中心、y は足元） */
@@ -1160,4 +1556,8 @@ function shrink(r: Rect, n: number): Rect {
 
 function approach(v: number, target: number, step: number): number {
   return v < target ? Math.min(v + step, target) : Math.max(v - step, target);
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
 }

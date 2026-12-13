@@ -30,6 +30,10 @@ export type EntitySpec =
   | { kind: 'bed'; x: number; y: number }
   /** 酒（触れると取る。光る → 酔う → 吐くかの抽選） */
   | { kind: 'sake'; x: number; y: number }
+  /** ゼミ発表（3年）：近づくと質問弾を飛ばしてくる */
+  | { kind: 'zemi'; x: number; y: number; minX: number; maxX: number }
+  /** 卒論モンスター（4年）：大型で赤ペン添削を山なりに飛ばしてくる（耐久 2） */
+  | { kind: 'sotsuron'; x: number; y: number; minX: number; maxX: number }
   /** 寝坊の足場：乗ると目覚ましが鳴って、少しすると消える（w マス幅） */
   | { kind: 'alarm'; x: number; y: number; w: number }
   /** 見た目だけの飾り */
@@ -49,6 +53,15 @@ export interface Level {
   tiles: Uint8Array;
   /** 座標はすべてマス単位 */
   entities: EntitySpec[];
+  /** 過去問（つかんで投げる紙）に書く文字。省略すると「過去問」 */
+  kakomonLabel?: string;
+  /** ゴールの建物の看板。省略すると「試験会場」 */
+  goalLabel?: string;
+  /**
+   * 締め切り：スタートの後ろから、道筋（マス単位の折れ線）に沿って迫ってくる。
+   * time 秒でちょうど道筋の終わり（ゴール）に着く速さ。触れたらステージを最初からやり直し
+   */
+  deadline?: { path: [number, number][]; time: number };
 }
 
 export function tileAt(level: Level, tx: number, ty: number): Tile {

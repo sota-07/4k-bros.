@@ -13,7 +13,7 @@ const renderer = new Renderer(ctx);
 const portraitTouch = matchMedia('(orientation: portrait) and (pointer: coarse)');
 
 const select = new StageSelect(loadProgress());
-// #test で試験ステージ、#result / #result-ng でリザルト演出プレビュー
+// #test で試験ステージ、#y1〜#y4・#job でそのステージを直接開く、#result / #result-ng でリザルト演出プレビュー
 let testMode = false;
 let game: Game | null = null;
 let stageId: StageId | null = null;
@@ -41,6 +41,16 @@ function startResultPreview(requiredOk: boolean): void {
   renderer.resetCamera();
 }
 
+function startStage(id: StageId): void {
+  const stage = STAGES.find((s) => s.id === id)!;
+  testMode = false;
+  stageId = id;
+  recorded = false;
+  game = new Game(stage.build());
+  input.menuMode = false;
+  renderer.resetCamera();
+}
+
 function applyHash(): void {
   const hash = location.hash.slice(1);
   if (hash === 'test') {
@@ -50,23 +60,25 @@ function applyHash(): void {
     game = new Game(buildTestStage());
     input.menuMode = false;
     renderer.resetCamera();
-  } else if (hash === 'result') {
-    startResultPreview(true);
-  } else if (hash === 'result-ng') {
-    startResultPreview(false);
+    return;
+  }
+  if (hash === 'result' || hash === 'result-ng') {
+    startResultPreview(hash === 'result');
+    return;
+  }
+  const direct = STAGES.find((s) => s.id === hash);
+  if (direct) {
+    // URL ハッシュ直開きは確認用なので進級セーブには記録しない
+    testMode = false;
+    stageId = null;
+    recorded = false;
+    game = new Game(direct.build());
+    input.menuMode = false;
+    renderer.resetCamera();
   }
 }
 applyHash();
 window.addEventListener('hashchange', applyHash);
-
-function startStage(id: StageId): void {
-  const stage = STAGES.find((s) => s.id === id)!;
-  stageId = id;
-  recorded = false;
-  game = new Game(stage.build());
-  input.menuMode = false;
-  renderer.resetCamera();
-}
 
 function backToSelect(): void {
   if (testMode && game) {
