@@ -12,20 +12,46 @@ const renderer = new Renderer(ctx);
 const portraitTouch = matchMedia('(orientation: portrait) and (pointer: coarse)');
 
 const select = new StageSelect(loadProgress());
-// #test で操作テスト用の試験ステージ（ステージ選択は出さない）
-const testMode = location.hash === '#test';
-let game: Game | null = testMode ? new Game(buildTestStage()) : null;
+// #test で試験ステージ、#y1〜#y4・#job でそのステージを直接開く
+let testMode = false;
+let game: Game | null = null;
 let stageId: StageId | null = null;
 let recorded = false;
 
 function startStage(id: StageId): void {
   const stage = STAGES.find((s) => s.id === id)!;
+  testMode = false;
   stageId = id;
   recorded = false;
   game = new Game(stage.build());
   input.menuMode = false;
   renderer.resetCamera();
 }
+
+function applyHash(): void {
+  const hash = location.hash.slice(1);
+  if (hash === 'test') {
+    testMode = true;
+    stageId = null;
+    recorded = false;
+    game = new Game(buildTestStage());
+    input.menuMode = false;
+    renderer.resetCamera();
+    return;
+  }
+  const direct = STAGES.find((s) => s.id === hash);
+  if (direct) {
+    // URL ハッシュ直開きは確認用なので進級セーブには記録しない
+    testMode = false;
+    stageId = null;
+    recorded = false;
+    game = new Game(direct.build());
+    input.menuMode = false;
+    renderer.resetCamera();
+  }
+}
+applyHash();
+window.addEventListener('hashchange', applyHash);
 
 function backToSelect(): void {
   if (testMode && game) {
