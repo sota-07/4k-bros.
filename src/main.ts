@@ -19,7 +19,7 @@ let game: Game | null = null;
 let stageId: StageId | null = null;
 let recorded = false;
 
-function startResultPreview(requiredOk: boolean): void {
+function startResultPreview(mode: 'ok' | 'perfect' | 'ng'): void {
   const stage = STAGES[0]!;
   testMode = false;
   stageId = null;
@@ -28,13 +28,13 @@ function startResultPreview(requiredOk: boolean): void {
   g.phase = 'clear';
   g.phaseTime = 0;
   g.result = makeReport({
-    credits: 30,
+    credits: mode === 'perfect' ? 36 : 30,
     creditsTotal: 36,
-    required: requiredOk ? 3 : 2,
+    required: mode === 'ng' ? 2 : 3,
     requiredTotal: 3,
-    time: 62.4,
+    time: mode === 'perfect' ? 45.2 : 62.4,
     targetTime: stage.build().targetTime,
-    penalties: requiredOk ? ['hit', 'hit', 'fall', 'vomit'] : ['hit', 'fall'],
+    penalties: mode === 'perfect' ? [] : mode === 'ok' ? ['hit', 'hit', 'fall', 'vomit'] : ['hit', 'fall'],
   });
   game = g;
   input.menuMode = false;
@@ -62,8 +62,16 @@ function applyHash(): void {
     renderer.resetCamera();
     return;
   }
-  if (hash === 'result' || hash === 'result-ng') {
-    startResultPreview(hash === 'result');
+  if (hash === 'result') {
+    startResultPreview('ok');
+    return;
+  }
+  if (hash === 'result-perfect') {
+    startResultPreview('perfect');
+    return;
+  }
+  if (hash === 'result-ng') {
+    startResultPreview('ng');
     return;
   }
   const direct = STAGES.find((s) => s.id === hash);
