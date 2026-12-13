@@ -25,6 +25,8 @@ export class Renderer {
   private cam = { x: 0, y: 0, ready: false };
   /** 背景の縦位置のずらし量。高さ 24 マスより高いステージでも、いちばん下では同じ見え方にする */
   private bgOffsetY = 0;
+  /** 過去問の紙に書く文字（ステージごとに変えられる） */
+  private kakomonLabel = '過去問';
   private t = 0;
   /** CSS px あたりのデバイス px */
   dpr = 1;
@@ -57,6 +59,7 @@ export class Renderer {
     ctx.imageSmoothingEnabled = false;
     this.updateCamera(game, dt);
     this.bgOffsetY = Math.max(0, game.level.height - 24) * TILE;
+    this.kakomonLabel = game.level.kakomonLabel ?? '過去問';
 
     if (game.level.theme === 'spring') this.drawCampusSpring(cw, ch);
     else this.drawBackground(cw, ch);
@@ -779,7 +782,8 @@ export class Renderer {
     ctx.font = `bold 7px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('過去問', it.w / 2, 5);
+    // 長い文字（エビデンスなど）は紙の幅に収める
+    ctx.fillText(this.kakomonLabel, it.w / 2, 5, it.w - 2);
     ctx.restore();
     if (!it.carried && !it.thrown) {
       // 「つかめる」目印

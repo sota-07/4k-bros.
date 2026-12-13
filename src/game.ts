@@ -184,6 +184,10 @@ export interface Enemy {
   hitFlash: number;
   /** 発射した回数（弾の文字を切り替える用） */
   shotCount: number;
+  /** 乗っている寝坊の足場（足場が消えると一緒に落ちる） */
+  ride: AlarmPlatform | null;
+  /** 足場ごと落ちているときの落下速度 */
+  fallVy: number;
   t: number;
 }
 
@@ -378,6 +382,10 @@ export class Game {
           this.goal = { x: px + TILE / 2 - 14, y: py + TILE - 40, w: 28, h: 40 };
           break;
       }
+    }
+    // 寝坊の足場の上に置いた敵は、その足場に乗せる
+    for (const e of this.enemies) {
+      e.ride = this.platforms.find((pl) => pl.y === e.baseY && e.baseX >= pl.x && e.baseX <= pl.x + pl.w) ?? null;
     }
     this.spawnPlayer();
     this.phase = 'intro';
@@ -952,6 +960,7 @@ export class Game {
       e.charge = 0;
       e.hitFlash = 0;
       e.shotCount = 0;
+      e.fallVy = 0;
       e.t = 0;
     }
     this.spawnPlayer();
@@ -1042,6 +1051,7 @@ export class Game {
     const p = this.player;
     for (const e of this.enemies) {
       e.t += dt;
+      if (e.alive && this.updateRider(e, dt)) continue;
       if (!e.alive || e.kind === 'bed') continue;
       e.hitFlash = Math.max(0, e.hitFlash - dt);
       if (e.kind === 'suima' || e.kind === 'smaho') {
@@ -1072,6 +1082,35 @@ export class Game {
         }
       }
     }
+  }
+
+  /**
+   * 寝坊の足場に乗っている敵：足場が消えたら一緒に落ち、足場が戻ったら元の場所に戻る。
+   * 落ちている（戻れない）あいだは true を返す
+   */
+  private updateRider(e: Enemy, dt: number): boolean {
+    const pl = e.ride;
+    if (!pl) return false;
+    const away = e.fallVy > 0;
+    if (pl.state === 'gone') {
+      if (e.y < (this.level.height + 4) * TILE) {
+        e.fallVy = Math.min(e.fallVy + P.gravity * dt, P.maxFall) || 1;
+        e.y += e.fallVy * dt;
+      }
+      e.charge = 0;
+      return true;
+    }
+    if (!away) return false;
+    // 足場が戻った：元の場所に戻す（主人公と重なるときは、離れるまで待つ）
+    if (overlap(this.player, { x: e.baseX - e.w / 2, y: e.baseY - e.h, w: e.w, h: e.h })) return true;
+    e.x = e.baseX;
+    e.y = e.baseY;
+    e.fallVy = 0;
+    e.dir = -1;
+    e.charge = 0;
+    e.fireCooldown = initialFireCooldown(e.kind);
+    this.burst(e.x, e.y - e.h / 2, 8, '#ffffff');
+    return false;
   }
 
   private patrolEnemy(e: Enemy, speed: number, dt: number): void {
@@ -1186,7 +1225,7 @@ export class Game {
     const cx = p.x + p.w / 2;
     const cy = p.y + p.h / 2;
     for (const e of this.enemies) {
-      if (!e.alive || e.kind !== 'smaho') continue;
+      if (!e.alive || e.kind !== 'smaho' || e.fallVy > 0) continue;
       const dx = e.x - cx;
       const dy = e.y - e.h / 2 - cy;
       if (Math.abs(dx) > P.pullRange || Math.abs(dy) > 56) continue;
@@ -1344,6 +1383,8 @@ function makeEnemy(kind: EnemyKind, cx: number, bottom: number, minX: number, ma
     charge: 0,
     hitFlash: 0,
     shotCount: 0,
+    ride: null,
+    fallVy: 0,
     t: 0,
   };
 }

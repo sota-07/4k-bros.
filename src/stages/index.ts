@@ -24,8 +24,8 @@ export interface StageInfo {
 export const STAGES: StageInfo[] = [
   { id: 'y1', name: '1年', ready: true, build: buildYear1 },
   { id: 'y2', name: '2年', ready: true, unlockAfter: 'y1', build: buildYear2 },
-  // 3・4 年は地形だけの骨組み（序盤に新敵を置いて試せるようにしている。コインはこれから）
-  { id: 'y3', name: '3年', ready: false, unlockAfter: 'y2', build: buildYear3 },
+  // 4 年は地形だけの骨組み（序盤に新敵を置いて試せるようにしている。コインはこれから）
+  { id: 'y3', name: '3年', ready: true, unlockAfter: 'y2', build: buildYear3 },
   { id: 'y4', name: '4年', ready: false, unlockAfter: 'y3', build: buildYear4 },
   { id: 'job', name: '就活', ready: false, needsGraduation: true, build: () => buildPlaceholder('就活') },
 ];

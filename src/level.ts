@@ -53,6 +53,8 @@ export interface Level {
   tiles: Uint8Array;
   /** 座標はすべてマス単位 */
   entities: EntitySpec[];
+  /** 過去問（つかんで投げる紙）に書く文字。省略すると「過去問」 */
+  kakomonLabel?: string;
 }
 
 export function tileAt(level: Level, tx: number, ty: number): Tile {

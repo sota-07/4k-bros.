@@ -52,3 +52,58 @@ export function hopper(targetsTile: number[], runUp = 48) {
     return { right: want > 0, left: want < 0, jump: hold > 0 || p.vy < 0 };
   };
 }
+
+/**
+ * 足場（タイルの x 座標と、上面の行）を順に跳び移るボット。上下に登る場所用。
+ * 着地点が上なら真下あたりからジャンプして寄せ、同じ高さ・下なら歩いて（端ではジャンプして）向かう。
+ * wait が true を返すあいだは、足場の上で止まって待つ（質問弾をやり過ごすなど）
+ */
+export function stepper(targets: [number, number][], wait?: (g: Game) => boolean) {
+  let i = 0;
+  let hold = 0;
+  return (g: Game): Partial<InputState> => {
+    const p = g.player;
+    const cx = p.x + p.w / 2;
+    const feet = p.y + p.h;
+    while (i < targets.length && p.onGround && feet === targets[i]![1] * TILE && Math.abs(cx - targets[i]![0] * TILE) < 10) i++;
+    const t = targets[i];
+    if (t === undefined) return {};
+    const tx = t[0] * TILE;
+    const top = t[1] * TILE;
+    const dx = tx - cx;
+    const dir = Math.abs(dx) < 3 ? 0 : dx > 0 ? 1 : -1;
+    if (p.onGround && hold <= 0) {
+      if (wait?.(g)) return {};
+      const atEdge = dir !== 0 && !g.isOnGround({ ...p, x: p.x + dir * 6 });
+      const needUp = top < feet;
+      if ((needUp && Math.abs(dx) < 3.5 * TILE) || (atEdge && Math.abs(dx) > TILE)) hold = 20;
+      else return { right: dir > 0, left: dir < 0 };
+    }
+    hold--;
+    return { right: dir > 0, left: dir < 0, jump: hold > 0 || p.vy < 0 };
+  };
+}
+
+/** 弾がすぐそこまで来ていて、当たりそうか */
+export function shotIncoming(g: Game, reach = 46): boolean {
+  const p = g.player;
+  const cx = p.x + p.w / 2;
+  return g.projectiles.some((q) => {
+    const ahead = (q.x + q.w / 2 - cx) * -Math.sign(q.vx || 1);
+    return ahead > 0 && ahead < reach && q.y + q.h > p.y - 4 && q.y < p.y + p.h;
+  });
+}
+
+/** ほかのボットに「地上で弾が来たら真上に跳んでよける」動きを足す */
+export function withDodge(policy: (g: Game, f: number) => Partial<InputState>) {
+  let hold = 0;
+  return (g: Game, f: number): Partial<InputState> => {
+    const p = g.player;
+    if (p.onGround && hold <= 0 && shotIncoming(g)) hold = 14;
+    if (hold > 0) {
+      hold--;
+      return { jump: true };
+    }
+    return policy(g, f);
+  };
+}
