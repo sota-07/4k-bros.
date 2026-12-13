@@ -2346,6 +2346,11 @@ export class Renderer {
       ctx.fillText(applied === 0 ? (hits > 0 ? '被弾チェック前' : '') : '被弾チェック中…', gx, gy + 54);
     }
 
+    // リザルト画面でドット絵のまま躍る主人公
+    const danceMode: 'wait' | 'win' | 'perfect' | 'blown' =
+      ngBlown || ryunenBlown ? 'blown' : okWin ? (perfect ? 'perfect' : 'win') : 'wait';
+    this.drawResultHero(px + 58, py + ph - 26, danceMode, t, fresh < 0.25);
+
     ctx.textAlign = 'center';
     ctx.fillStyle = '#6b6b78';
     ctx.font = `12px ${FONT}`;
@@ -2409,7 +2414,7 @@ export class Renderer {
           land < 1
             ? 2.6 - 1.6 * Math.pow(land, 0.55)
             : 1 + Math.sin((stampAt - 0.18) * 26) * Math.max(0, 1 - (stampAt - 0.18) * 3.5) * 0.11;
-        const sx = px + pw * 0.36;
+        const sx = px + pw * 0.44;
         const sy = py + ph * 0.78;
         if (stampAt < 0.45) {
           this.drawVictoryBurst(sx, sy, stampAt, perfect ? 1.45 : 1.15, perfect);
@@ -2441,7 +2446,7 @@ export class Renderer {
       const land = Math.min(1, blownAt / 0.18);
       // 大きく迫ってからドン！と着地して少しバウンス
       const big = land < 1 ? 2.8 - 1.8 * Math.pow(land, 0.55) : 1 + Math.sin((blownAt - 0.18) * 28) * Math.max(0, 1 - (blownAt - 0.18) * 3.5) * 0.12;
-      const sx = px + pw * 0.44;
+      const sx = px + pw * 0.49;
       const sy = py + ph * 0.77;
       if (blownAt < 0.45) {
         this.drawImpactBurst(sx, sy, blownAt, 1.4, 333);
@@ -2481,6 +2486,128 @@ export class Renderer {
       const fa = 1 - winAge / 0.2;
       ctx.fillStyle = winAge < 0.07 ? `rgba(255,255,245,${0.55 * fa})` : perfect ? `rgba(255,224,102,${0.28 * fa})` : `rgba(110,245,175,${0.24 * fa})`;
       ctx.fillRect(0, 0, w, h);
+    }
+  }
+
+  /** リザルト画面でドット絵のまま横揺れダンスを躍る主人公 */
+  private drawResultHero(
+    cx: number,
+    footY: number,
+    mode: 'wait' | 'win' | 'perfect' | 'blown',
+    t: number,
+    flinch: boolean,
+  ): void {
+    const ctx = this.ctx;
+    // 4拍子の横揺れステップ：左へ一歩ステップ → 中央着地 → 右へ一歩ステップ → 中央着地
+    const bpm = mode === 'blown' ? 6.2 : mode === 'perfect' ? 4.4 : mode === 'win' ? 3.8 : 2.8;
+    const phase = t * bpm;
+    const beat = Math.floor(phase) % 4;
+    const frac = phase - Math.floor(phase);
+    const stepAmp = mode === 'blown' ? 9 : mode === 'perfect' ? 8 : 7;
+
+    let pose: PlayerPose;
+    let dx = 0;
+    let hop = 0;
+    let swayDir: -1 | 0 | 1 = 0;
+    if (flinch) {
+      pose = 'jump';
+      dx = -4;
+      hop = 7;
+    } else if (beat === 0) {
+      // 左へポンッと一歩ステップ（右足がふわっと浮く）
+      pose = 'dance1';
+      swayDir = -1;
+      dx = -Math.sin(frac * Math.PI * 0.5) * stepAmp;
+      hop = Math.sin(frac * Math.PI) * (mode === 'wait' ? 3 : 5);
+    } else if (beat === 1) {
+      // 中央へ戻って両足トンッと着地
+      pose = frac < 0.35 ? 'dance1' : 'danceMid';
+      dx = -stepAmp * (1 - frac);
+      hop = Math.sin(frac * Math.PI) * 2.5;
+    } else if (beat === 2) {
+      // 右へポンッと一歩ステップ（左足がふわっと浮く）
+      pose = 'dance2';
+      swayDir = 1;
+      dx = Math.sin(frac * Math.PI * 0.5) * stepAmp;
+      hop = Math.sin(frac * Math.PI) * (mode === 'wait' ? 3 : 5);
+    } else {
+      // 中央へ戻って両足トンッと着地
+      pose = frac < 0.35 ? 'dance2' : 'danceMid';
+      dx = stepAmp * (1 - frac);
+      hop = Math.sin(frac * Math.PI) * 2.5;
+    }
+    const sway = dx / stepAmp;
+
+    // 足元の影
+    const shadowScale = Math.max(0.7, 1 - hop / 24);
+    ctx.fillStyle = 'rgba(22,20,42,0.18)';
+    ctx.beginPath();
+    ctx.ellipse(cx + dx, footY - 1, 15 * shadowScale, 4 * shadowScale, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // ドット絵本体（2倍の整数拡大＋補間オフでくっきり）
+    const k = 2;
+    const set = this.sprites[pose];
+    const img = mode === 'blown' ? set.tired : set.normal;
+    const sw = img.width * k;
+    const sh = img.height * k;
+    const drawX = Math.round(cx + dx - sw / 2);
+    const drawY = Math.round(footY - sh - hop + 2);
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    if (mode === 'perfect') {
+      // ノーミス達成時は虹色の縁取りでキラキラ横揺れ
+      ctx.save();
+      ctx.translate(drawX, drawY);
+      ctx.scale(k, k);
+      this.drawRainbowEdge(set.mask, 0, 0);
+      ctx.drawImage(set.bareNormal, 0, 0);
+      ctx.restore();
+    } else {
+      ctx.drawImage(img, drawX, drawY, sw, sh);
+    }
+    ctx.restore();
+
+    // 横揺れステップのリズム線（左右に踏み出した瞬間に外側にふわっと出る）
+    if (swayDir !== 0 && frac > 0.25 && frac < 0.9) {
+      const a = Math.sin(((frac - 0.25) / 0.65) * Math.PI);
+      const rx = cx + dx + swayDir * 24;
+      const ry = footY - 40 - hop;
+      ctx.strokeStyle = mode === 'perfect' ? `rgba(255,190,36,${a * 0.9})` : `rgba(47,93,138,${a * 0.6})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(rx - swayDir * 6, ry, 8, swayDir > 0 ? -0.65 : Math.PI - 0.65, swayDir > 0 ? 0.65 : Math.PI + 0.65);
+      ctx.stroke();
+    }
+
+    // 周囲のエフェクト（お祝い時は音符♪、ぶっとび時は汗粒）
+    if (mode === 'blown') {
+      ctx.fillStyle = '#5eb8ff';
+      for (let i = 0; i < 2; i++) {
+        const u = (t * 2.4 + i * 0.5) % 1;
+        const side = i === 0 ? -1 : 1;
+        const sx = cx + side * (18 + u * 12);
+        const sy = footY - 52 - Math.sin(u * Math.PI) * 10 + u * 14;
+        ctx.globalAlpha = 1 - u;
+        ctx.fillRect(Math.round(sx), Math.round(sy), 3, 4);
+      }
+      ctx.globalAlpha = 1;
+    } else {
+      const noteCount = mode === 'perfect' ? 3 : mode === 'win' ? 2 : 1;
+      const noteColors = mode === 'perfect' ? ['#e69d00', '#ff5e8a', '#2ecc71'] : ['#2f8a4f', '#2c7bb6', '#e69d00'];
+      ctx.font = `bold 12px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (let i = 0; i < noteCount; i++) {
+        const u = (t * 0.9 + i / noteCount) % 1;
+        const nx = cx + (i % 2 === 0 ? -1 : 1) * 18 + sway * 6;
+        const ny = footY - 54 - u * 24;
+        ctx.globalAlpha = Math.sin(u * Math.PI);
+        ctx.fillStyle = noteColors[i % noteColors.length]!;
+        ctx.fillText(i % 2 === 0 ? '♪' : '♫', nx, ny);
+      }
+      ctx.globalAlpha = 1;
     }
   }
 
