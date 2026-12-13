@@ -24,7 +24,7 @@ export const GRADING = {
 export const PROMOTION = {
   /** 2 年の終わりにこれだけ単位がないと留年（1 年からやり直し） */
   year2Credits: 48,
-  /** 4 年の終わりにこれだけ単位があれば卒業（就活が解放） */
+  /** 4 年の終わりにこれだけ単位があれば卒業 */
   graduateCredits: 124,
 } as const;
 
@@ -111,4 +111,6 @@ export interface CareerNote {
   missing: number;
   /** 新しく解放された学年の名前 */
   unlocked: string[];
+  /** 4 年が終わったので、このあと就活の面接シーンに入る */
+  interview: boolean;
 }

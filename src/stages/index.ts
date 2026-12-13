@@ -1,13 +1,12 @@
 // ステージの一覧と、進級（解放）・留年・卒業のルール、成績の保存
 import { type CareerNote, PROMOTION, round2 } from '../grading';
 import type { Level } from '../level';
-import { buildPlaceholder } from './placeholder';
 import { buildYear1 } from './year1';
 import { buildYear2 } from './year2';
 import { buildYear3 } from './year3';
 import { buildYear4 } from './year4';
 
-export type StageId = 'y1' | 'y2' | 'y3' | 'y4' | 'job';
+export type StageId = 'y1' | 'y2' | 'y3' | 'y4';
 
 export interface StageInfo {
   id: StageId;
@@ -16,8 +15,6 @@ export interface StageInfo {
   ready: boolean;
   /** この学年を修了（必修がそろってクリア）すると解放される */
   unlockAfter?: StageId;
-  /** 卒業すると解放される */
-  needsGraduation?: boolean;
   build: () => Level;
 }
 
@@ -26,7 +23,6 @@ export const STAGES: StageInfo[] = [
   { id: 'y2', name: '2年', ready: true, unlockAfter: 'y1', build: buildYear2 },
   { id: 'y3', name: '3年', ready: true, unlockAfter: 'y2', build: buildYear3 },
   { id: 'y4', name: '4年', ready: true, unlockAfter: 'y3', build: buildYear4 },
-  { id: 'job', name: '就活', ready: false, needsGraduation: true, build: () => buildPlaceholder('就活') },
 ];
 
 /** 学年ごとのいちばん良い成績 */
@@ -56,13 +52,11 @@ export function passed(p: Progress, id: StageId): boolean {
 }
 
 export function isUnlocked(stage: StageInfo, p: Progress): boolean {
-  if (stage.needsGraduation) return p.graduated;
   return !stage.unlockAfter || passed(p, stage.unlockAfter);
 }
 
 /** 鍵がかかっているときの説明 */
 export function unlockHint(stage: StageInfo): string {
-  if (stage.needsGraduation) return `卒業（${PROMOTION.graduateCredits}単位）で解放`;
   return `${stageById(stage.unlockAfter!).name}を修了で解放`;
 }
 
@@ -88,7 +82,8 @@ function better(a: StageRecord, b: StageRecord): boolean {
 /**
  * クリアを記録して、進級のお知らせを返す。
  * ・2 年を終えたとき、1・2 年の単位が足りなければ留年（記録を消して 1 年から）
- * ・4 年を修了したとき、合計単位が足りていれば卒業（就活が解放）
+ * ・4 年を修了したとき、合計単位が足りていれば卒業
+ * ・4 年をクリアしたら（卒業できてもできなくても）main が就活の面接シーンを流す
  */
 export function recordClear(p: Progress, id: StageId, rec: StageRecord): CareerNote {
   const before = STAGES.filter((s) => isUnlocked(s, p));
@@ -120,6 +115,7 @@ export function recordClear(p: Progress, id: StageId, rec: StageRecord): CareerN
     event,
     missing,
     unlocked: [],
+    interview: id === 'y4',
   };
   if (event === 'ryunen') {
     // 留年：1 年からやり直し

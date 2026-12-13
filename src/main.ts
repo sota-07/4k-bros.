@@ -1,10 +1,11 @@
 import { Game } from './game';
 import { makeReport } from './grading';
 import { Input } from './input';
+import { Interview, type InterviewStats } from './interview';
 import { buildTestStage } from './level';
 import { Renderer, cssVar } from './render';
 import { StageSelect } from './select';
-import { STAGES, type StageId, loadProgress, recordClear, saveProgress } from './stages';
+import { STAGES, type StageId, cumulativeGpa, loadProgress, passed, recordClear, saveProgress, totalCredits } from './stages';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
@@ -13,8 +14,13 @@ const renderer = new Renderer(ctx);
 const portraitTouch = matchMedia('(orientation: portrait) and (pointer: coarse)');
 
 const select = new StageSelect(loadProgress());
-// #test で試験ステージ、#y1〜#y4・#job でそのステージを直接開く、#result / #result-ng でリザルト演出プレビュー
+// #test で試験ステージ、#y1〜#y4 でそのステージを直接開く、#result / #result-ng でリザルト演出プレビュー、
+// #interview（成績が低い）/ #interview-mid / #interview-good で就活の面接シーンのプレビュー
 let testMode = false;
+/** 就活の面接シーン（4 年が終わったあと） */
+let interview: Interview | null = null;
+/** リザルトを閉じたら面接に入る */
+let interviewNext: InterviewStats | null = null;
 let game: Game | null = null;
 let stageId: StageId | null = null;
 let recorded = false;
@@ -41,8 +47,23 @@ function startResultPreview(requiredOk: boolean): void {
   renderer.resetCamera();
 }
 
+const INTERVIEW_PREVIEW: Record<string, InterviewStats> = {
+  interview: { credits: 52, gpa: 0.4, requiredOk: false },
+  'interview-mid': { credits: 118, gpa: 1.9, requiredOk: true },
+  'interview-good': { credits: 132, gpa: 3.6, requiredOk: true },
+};
+
+function startInterview(stats: InterviewStats): void {
+  game = null;
+  interviewNext = null;
+  interview = new Interview(stats);
+  input.menuMode = true;
+}
+
 function startStage(id: StageId): void {
   const stage = STAGES.find((s) => s.id === id)!;
+  interview = null;
+  interviewNext = null;
   testMode = false;
   stageId = id;
   recorded = false;
@@ -53,6 +74,11 @@ function startStage(id: StageId): void {
 
 function applyHash(): void {
   const hash = location.hash.slice(1);
+  if (INTERVIEW_PREVIEW[hash]) {
+    startInterview(INTERVIEW_PREVIEW[hash]);
+    return;
+  }
+  interview = null;
   if (hash === 'test') {
     testMode = true;
     stageId = null;
@@ -85,7 +111,14 @@ function backToSelect(): void {
     game.reset();
     return;
   }
+  if (interviewNext && game?.phase === 'clear') {
+    // 4 年のリザルトを閉じたら、そのまま就活の面接へ
+    startInterview(interviewNext);
+    return;
+  }
+  interviewNext = null;
   game = null;
+  interview = null;
   input.menuMode = true;
   select.open(stageId ?? undefined);
 }
@@ -102,9 +135,10 @@ function recordIfCleared(): void {
   if (note.event === 'ryunen') {
     select.say(`留年…あと${note.missing}単位足りなかった。1年からやり直し`, '#ff9a9a');
     stageId = 'y1';
-  } else if (note.event === 'graduated') {
-    select.say('卒業おめでとう！就活ステージが解放された！', '#ffcf33');
-    stageId = 'job';
+  } else if (note.interview) {
+    // 卒業できてもできなくても、4 年が終わったら就活の面接へ
+    const p = select.progress;
+    interviewNext = { credits: totalCredits(p), gpa: cumulativeGpa(p) ?? 0, requiredOk: passed(p, 'y4') };
   } else if (note.unlocked.length > 0) {
     select.say(`${note.unlocked.join('・')}が解放された！`, '#ffcf33');
     stageId = STAGES.find((s) => s.name === note.unlocked[0])?.id ?? stageId;
@@ -146,6 +180,10 @@ async function toggleFullscreen(): Promise<void> {
 }
 
 input.onTap = (x, y) => {
+  if (interview) {
+    interview.tap();
+    return;
+  }
   if (!game) {
     const card = renderer.selectCards.find((c) => x >= c.x && x <= c.x + c.w && y >= c.y - 50 && y <= c.y + c.h);
     if (card) {
@@ -164,6 +202,7 @@ input.onTap = (x, y) => {
 };
 input.onKey = (code) => {
   if (code === 'KeyF') void toggleFullscreen();
+  if (interview && code === 'Escape') interview.done = true;
   if (!game) return;
   if (code === 'KeyR') game.reset();
   if (code === 'Escape') backToSelect();
@@ -179,7 +218,13 @@ function frame(now: number): void {
   if (!portraitTouch.matches) {
     acc += dt;
     while (acc >= STEP) {
-      if (game) {
+      if (interview) {
+        interview.update(STEP, state);
+        if (interview.done) {
+          interview = null;
+          backToSelect();
+        }
+      } else if (game) {
         game.update(STEP, state);
         recordIfCleared();
         if (game.exitRequested) backToSelect();
@@ -190,7 +235,8 @@ function frame(now: number): void {
       acc -= STEP;
     }
   }
-  if (game) renderer.draw(game, input, dt);
+  if (interview) renderer.drawInterview(interview, input.touchMode, dt);
+  else if (game) renderer.draw(game, input, dt);
   else renderer.drawSelect(select, input.touchMode, dt);
   requestAnimationFrame(frame);
 }
@@ -198,5 +244,5 @@ requestAnimationFrame(frame);
 
 // テスト・デバッグ用
 Object.assign(window as object, {
-  __app: { get game() { return game; }, select, startStage, backToSelect },
+  __app: { get game() { return game; }, get interview() { return interview; }, select, startStage, startInterview, backToSelect },
 });

@@ -3,6 +3,8 @@ import { type AlarmPlatform, DEADLINE, type Enemy, type Game, type Item, type Pl
 import { GRADING, PROMOTION, formatGpa, round2 } from './grading';
 import { type ButtonId, BUTTON_LABEL, type Input } from './input';
 import { type DecorKind, TILE, Tile, isSolidTile, tileAt } from './level';
+import type { Interview } from './interview';
+import { drawInterviewScene } from './renderInterview';
 import type { StageSelect } from './select';
 import { PLAYER_ROWS, PLAYER_SPRITE_W, type PlayerPose, type PlayerSprites, VOMIT_MOUTH, bakePlayerSprites } from './sprites';
 import { STAGES, cumulativeGpa, isUnlocked, totalCredits, unlockHint } from './stages';
@@ -1492,6 +1494,19 @@ export class Renderer {
 
   // ───────────── HUD ─────────────
 
+  // ───────────── 就活の面接 ─────────────
+
+  drawInterview(iv: Interview, touch: boolean, dt: number): void {
+    this.t += dt;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    const w = ctx.canvas.width / this.dpr;
+    const h = ctx.canvas.height / this.dpr;
+    drawInterviewScene(ctx, iv, { w, h, t: this.t, touch, hero: this.sprites.stand.normal });
+    ctx.restore();
+  }
+
   // ───────────── ステージ選択 ─────────────
 
   /** 次に描くとき、カメラを主人公の位置へ一気に合わせる */
@@ -1566,15 +1581,14 @@ export class Renderer {
       if (selected && sel.shake > 0) x += Math.sin(sel.shake * 60) * 4;
       const y = y0 - lift;
       this.selectCards.push({ index: i, x, y, w: cardW, h: cardH });
-      const job = stage.id === 'job';
 
       // 札
       ctx.fillStyle = selected ? '#ffcf33' : 'rgba(22,20,42,0.6)';
       roundRect(ctx, x - 3, y - 3, cardW + 6, cardH + 6, 12);
-      ctx.fillStyle = !unlocked ? '#5d5a6e' : job ? '#2f3b55' : '#fbf8ec';
+      ctx.fillStyle = !unlocked ? '#5d5a6e' : '#fbf8ec';
       roundRect(ctx, x, y, cardW, cardH, 10);
       // 上の帯
-      ctx.fillStyle = !unlocked ? '#46435a' : job ? '#1c2438' : '#2c5f8a';
+      ctx.fillStyle = !unlocked ? '#46435a' : '#2c5f8a';
       ctx.beginPath();
       ctx.roundRect(x, y, cardW, 34, [10, 10, 0, 0]);
       ctx.fill();
@@ -1593,22 +1607,22 @@ export class Renderer {
         ctx.fillText('で解放', cx, cy + 36);
       } else if (rec) {
         // いちばん良い成績：GPA と単位
-        ctx.fillStyle = job ? '#d8e2f5' : '#8a8598';
+        ctx.fillStyle = '#8a8598';
         ctx.font = `bold 10px ${FONT}`;
         ctx.fillText('GPA', cx, cy - 26);
-        ctx.fillStyle = job ? '#ffffff' : rec.gpa >= 3 ? '#c0392b' : '#2a2a33';
+        ctx.fillStyle = rec.gpa >= 3 ? '#c0392b' : '#2a2a33';
         ctx.font = `bold 26px ${FONT}`;
         ctx.fillText(formatGpa(rec.gpa), cx, cy - 6);
         ctx.font = `bold 12px ${FONT}`;
         if (rec.requiredOk) {
-          ctx.fillStyle = job ? '#d8e2f5' : '#2f5d8a';
+          ctx.fillStyle = '#2f5d8a';
           ctx.fillText(`${rec.credits}単位`, cx, cy + 22);
         } else {
           ctx.fillStyle = '#d42f2f';
           ctx.fillText('必修不足', cx, cy + 22);
         }
       } else {
-        ctx.fillStyle = job ? '#d8e2f5' : '#8a8598';
+        ctx.fillStyle = '#8a8598';
         ctx.font = `bold 13px ${FONT}`;
         ctx.fillText('未履修', cx, cy - 6);
       }
@@ -2237,13 +2251,16 @@ export class Renderer {
           msg = `留年…（あと${c.missing}単位）`;
           col = '#d42f2f';
         } else if (c.event === 'graduated') {
-          msg = '卒業！就活が解放';
+          msg = '卒業！ → 就活へ';
           col = '#c0392b';
         } else if (c.event === 'notGraduated') {
-          msg = `卒業まであと${c.missing}単位`;
+          msg = `卒業まであと${c.missing}単位… → 就活へ`;
           col = '#b8641e';
         } else if (c.unlocked.length > 0) {
           msg = `${c.unlocked.join('・')}へ進級！`;
+        } else if (c.interview) {
+          msg = '→ 就活へ';
+          col = '#b8641e';
         }
         if (msg) {
           ctx.fillStyle = col;

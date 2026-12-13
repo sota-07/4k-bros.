@@ -10,8 +10,8 @@ const DT = 1 / 60;
 describe('ステージ一覧と進級', () => {
   const ok = (credits: number, gpa = 2.5) => ({ credits, gpa, requiredOk: true });
 
-  it('1〜4年と就活の 5 つ。最初は 1年だけ遊べる', () => {
-    expect(STAGES.map((s) => s.name)).toEqual(['1年', '2年', '3年', '4年', '就活']);
+  it('1〜4年の 4 つ（就活ステージはなく、4年のあとは面接シーン）。最初は 1年だけ遊べる', () => {
+    expect(STAGES.map((s) => s.name)).toEqual(['1年', '2年', '3年', '4年']);
     const p = newProgress();
     expect(STAGES.filter((s) => isUnlocked(s, p)).map((s) => s.id)).toEqual(['y1']);
   });
@@ -56,34 +56,37 @@ describe('ステージ一覧と進級', () => {
     expect(n.totalCredits).toBe(48);
   });
 
-  it(`4年を修了して合計 ${PROMOTION.graduateCredits} 単位あれば卒業、就活が解放される`, () => {
+  it(`4年を修了して合計 ${PROMOTION.graduateCredits} 単位あれば卒業。卒業してもしなくても、4年のあとは就活の面接へ`, () => {
     const p = newProgress();
     recordClear(p, 'y1', ok(34, 3.0));
     recordClear(p, 'y2', ok(30, 2.0));
-    recordClear(p, 'y3', ok(30, 2.5));
+    expect(recordClear(p, 'y3', ok(30, 2.5)).interview).toBe(false);
     const short = recordClear(p, 'y4', ok(20, 2.5));
     expect(short.event).toBe('notGraduated');
     expect(short.missing).toBe(PROMOTION.graduateCredits - 114);
-    expect(isUnlocked(stage('job'), p)).toBe(false);
+    expect(short.interview).toBe(true);
+    expect(p.graduated).toBe(false);
     const n = recordClear(p, 'y4', ok(30, 2.5));
     expect(n.event).toBe('graduated');
-    expect(n.unlocked).toEqual(['就活']);
+    expect(n.unlocked).toEqual([]);
     expect(n.cumulativeGpa).toBe(2.5);
-    expect(isUnlocked(stage('job'), p)).toBe(true);
+    expect(n.interview).toBe(true);
+    expect(p.graduated).toBe(true);
   });
 
-  it('どのステージも作れる。仮ステージはゴールまで歩ける。中身のある学年は 36 単位・必修 3 枚', () => {
+  it('4年で必修が足りなくても、就活の面接へ進む', () => {
+    const p = newProgress();
+    const n = recordClear(p, 'y4', { credits: 0, gpa: 1.0, requiredOk: false });
+    expect(n.interview).toBe(true);
+  });
+
+  it('どのステージも作れる。どの学年も 36 単位・必修 3 枚', () => {
     for (const s of STAGES) {
       const g = new Game(s.build());
       expect(g.goal.w).toBeGreaterThan(0);
-      if (s.ready) {
-        expect(g.creditsTotal).toBe(36);
-        expect(g.requiredTotal).toBe(3);
-        continue;
-      }
-      g.phase = 'play';
-      for (let f = 0; f < 60 * 10 && g.phase === 'play'; f++) g.update(DT, { ...emptyInput(), right: true });
-      expect(g.phase).toBe('clear');
+      expect(s.ready).toBe(true);
+      expect(g.creditsTotal).toBe(36);
+      expect(g.requiredTotal).toBe(3);
     }
   });
 });
@@ -121,14 +124,5 @@ describe('ステージ選択画面', () => {
     const sel = new StageSelect(newProgress());
     sel.open();
     expect(sel.update(DT, { ...emptyInput(), jump: true })).toBe(null);
-  });
-
-  it('就活は卒業するまで選べない', () => {
-    const sel = new StageSelect(newProgress());
-    sel.open('job');
-    expect(press(sel, 'jump')).toBe(null);
-    expect(sel.notice?.text).toContain('卒業');
-    sel.progress.graduated = true;
-    expect(press(sel, 'jump')).toBe('job');
   });
 });
