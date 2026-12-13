@@ -375,40 +375,88 @@ export class Renderer {
     }
   }
 
-  /** 締め切り：赤黒いうずの中に、針が速く回る時計。「締切」の札つき */
+  /**
+   * 締め切り：道筋に直角な赤いライン（警告テープ）。ラインが通り過ぎた後ろ側は赤黒く塗りつぶす。
+   * ラインの真ん中に、針が速く回る時計と「締切」の札
+   */
   private drawDeadline(game: Game): void {
-    const pos = game.deadlinePos();
-    if (!pos) return;
+    const d = game.deadline;
+    const f = game.deadlineFront();
+    if (!d || !f) return;
     const ctx = this.ctx;
     const t = this.t;
-    const R = DEADLINE.radius + 6;
-    // まわりのにじみ
-    const glow = ctx.createRadialGradient(pos.x, pos.y, R * 0.6, pos.x, pos.y, R * 2.1);
-    glow.addColorStop(0, 'rgba(200,20,40,0.45)');
-    glow.addColorStop(1, 'rgba(200,20,40,0)');
-    ctx.fillStyle = glow;
-    ctx.fillRect(pos.x - R * 2.2, pos.y - R * 2.2, R * 4.4, R * 4.4);
-    // ぎざぎざのうず
-    ctx.fillStyle = '#3a0a16';
+    const R = DEADLINE.reach;
+    const nx = -f.uy; // ラインの向き（進む向きに直角）
+    const ny = f.ux;
+    const BIG = 4000;
+
+    // ── 後ろ側（通り過ぎた道筋のまわり）──
+    ctx.save();
     ctx.beginPath();
-    const n = 18;
-    for (let i = 0; i <= n * 2; i++) {
-      const a = (i / (n * 2)) * Math.PI * 2 + t * 1.3;
-      const r = i % 2 === 0 ? R + 3 * Math.sin(t * 6 + i) : R - 6;
-      const x = pos.x + Math.cos(a) * r;
-      const y = pos.y + Math.sin(a) * r;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+    ctx.moveTo(f.x + nx * BIG, f.y + ny * BIG);
+    ctx.lineTo(f.x - nx * BIG, f.y - ny * BIG);
+    ctx.lineTo(f.x - nx * BIG - f.ux * BIG, f.y - ny * BIG - f.uy * BIG);
+    ctx.lineTo(f.x + nx * BIG - f.ux * BIG, f.y + ny * BIG - f.uy * BIG);
+    ctx.closePath();
+    ctx.clip();
+    ctx.beginPath();
+    const first = d.pts[0]!;
+    // 最初の区間は手前にも伸ばしておく（画面の左端より外まで塗る）
+    const p1 = d.pts[1]!;
+    const l1 = Math.hypot(p1.x - first.x, p1.y - first.y) || 1;
+    ctx.moveTo(first.x - ((p1.x - first.x) / l1) * BIG, first.y - ((p1.y - first.y) / l1) * BIG);
+    for (let i = 0; i < f.seg; i++) ctx.lineTo(d.pts[i]!.x, d.pts[i]!.y);
+    ctx.lineTo(f.x, f.y);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'butt';
+    ctx.lineWidth = R * 2;
+    ctx.strokeStyle = 'rgba(58,6,20,0.62)';
+    ctx.stroke();
+    // ラインのすぐ後ろは赤くにじむ
+    const glow = ctx.createLinearGradient(f.x, f.y, f.x - f.ux * 70, f.y - f.uy * 70);
+    glow.addColorStop(0, 'rgba(230,30,50,0.55)');
+    glow.addColorStop(1, 'rgba(230,30,50,0)');
+    ctx.strokeStyle = glow;
+    ctx.stroke();
+    ctx.restore();
+
+    // ── ライン（警告テープ）──
+    ctx.save();
+    ctx.translate(f.x, f.y);
+    ctx.rotate(Math.atan2(ny, nx)); // x 軸をラインの向きに
+    // 前側の光
+    ctx.fillStyle = 'rgba(255,60,70,0.25)';
+    const dir = f.ux * -ny + f.uy * nx; // 回したあとの「進む向き」が +y か -y か
+    ctx.fillRect(-R, dir > 0 ? 3 : -9, R * 2, 6);
+    ctx.fillStyle = '#d42f2f';
+    ctx.fillRect(-R, -4, R * 2, 8);
+    // 斜めのしま（流れる）
+    ctx.beginPath();
+    ctx.rect(-R, -4, R * 2, 8);
+    ctx.clip();
+    ctx.fillStyle = '#1f0a10';
+    const off = (t * 30) % 16;
+    for (let x = -R - 16 + off; x < R + 16; x += 16) {
+      ctx.beginPath();
+      ctx.moveTo(x, -4);
+      ctx.lineTo(x + 7, -4);
+      ctx.lineTo(x + 3, 4);
+      ctx.lineTo(x - 4, 4);
+      ctx.closePath();
+      ctx.fill();
     }
-    ctx.fill();
+    ctx.restore();
+
+    // ── 真ん中の時計と札 ──
+    const cx = f.x;
+    const cy = f.y;
     ctx.fillStyle = '#7a0f22';
     ctx.beginPath();
-    ctx.arc(pos.x, pos.y, R - 8, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 16, 0, Math.PI * 2);
     ctx.fill();
-    // 時計
     ctx.fillStyle = '#fbf3e8';
     ctx.beginPath();
-    ctx.arc(pos.x, pos.y + 3, 13, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 12, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = '#2a0a12';
     ctx.lineWidth = 2;
@@ -416,26 +464,29 @@ export class Renderer {
     ctx.fillStyle = '#2a0a12';
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2;
-      ctx.fillRect(pos.x + Math.cos(a) * 10 - 0.5, pos.y + 3 + Math.sin(a) * 10 - 0.5, 1.5, 1.5);
+      ctx.fillRect(cx + Math.cos(a) * 9 - 0.5, cy + Math.sin(a) * 9 - 0.5, 1.5, 1.5);
     }
     const hand = (a: number, len: number, wdt: number, color: string) => {
       ctx.strokeStyle = color;
       ctx.lineWidth = wdt;
       ctx.beginPath();
-      ctx.moveTo(pos.x, pos.y + 3);
-      ctx.lineTo(pos.x + Math.cos(a) * len, pos.y + 3 + Math.sin(a) * len);
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(a) * len, cy + Math.sin(a) * len);
       ctx.stroke();
     };
-    hand(t * 0.8 - Math.PI / 2, 6, 2, '#2a0a12');
-    hand(t * 6 - Math.PI / 2, 9, 1.5, '#d42f2f');
-    // 「締切」の札
+    hand(t * 0.8 - Math.PI / 2, 5, 2, '#2a0a12');
+    hand(t * 6 - Math.PI / 2, 8, 1.5, '#d42f2f');
+    // 「締切」の札（時計の上）
     ctx.fillStyle = '#d42f2f';
-    ctx.fillRect(pos.x - 13, pos.y - R - 4, 26, 12);
+    ctx.fillRect(cx - 13, cy - 30, 26, 12);
+    ctx.strokeStyle = '#fbf3e8';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(cx - 12.5, cy - 29.5, 25, 11);
     ctx.fillStyle = '#fff';
     ctx.font = `bold 9px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('締切', pos.x, pos.y - R + 2);
+    ctx.fillText('締切', cx, cy - 24);
   }
 
   /** 締め切りが近いと、画面の端が赤く脈打つ */

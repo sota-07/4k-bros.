@@ -79,8 +79,20 @@ export const P = {
   sotsuronCharge: 0.55,
 };
 
-/** 締め切り：当たり判定の半径（px）と、「締め切りオーバー」を見せてからやり直すまでの時間 */
-export const DEADLINE = { radius: 28, overdueTime: 2.4 };
+/**
+ * 締め切り：道筋に直角な「ライン」が迫ってくる。ラインが通り過ぎた後ろ側はぜんぶアウト。
+ * reach はラインの片側の長さ（px）。overdueTime は「締め切りオーバー」を見せてからやり直すまでの時間
+ */
+export const DEADLINE = { reach: 7 * TILE, overdueTime: 2.4 };
+
+/** 締め切りのラインの先頭：位置 (x, y)、進む向き (ux, uy)、いまいる区間の番号（pts の終点側） */
+export interface DeadlineFront {
+  x: number;
+  y: number;
+  ux: number;
+  uy: number;
+  seg: number;
+}
 
 /** 締め切りが通る道（px の折れ線）と、各点までの道のり */
 export interface DeadlineTrack {
@@ -925,11 +937,17 @@ export class Game {
 
   // ───────────── 締め切り ─────────────
 
-  /** 締め切りがいまいる場所（px） */
-  deadlinePos(): { x: number; y: number } | null {
+  /** 締め切りのラインの先頭（ラインの真ん中の点と、進む向き） */
+  deadlineFront(): DeadlineFront | null {
     const d = this.deadline;
     if (!d) return null;
-    return pointAt(d, (d.total * Math.min(1, this.time / d.time)));
+    return frontAt(d, d.total * Math.min(1, this.time / d.time));
+  }
+
+  /** 締め切りのラインの真ん中がいまいる場所（px） */
+  deadlinePos(): { x: number; y: number } | null {
+    const f = this.deadlineFront();
+    return f ? { x: f.x, y: f.y } : null;
   }
 
   /** 締め切りがゴールに着くまでの残り秒数 */
@@ -937,24 +955,62 @@ export class Game {
     return this.deadline ? Math.max(0, this.deadline.time - this.time) : Infinity;
   }
 
-  /** 主人公と締め切りの距離（px）。締め切りがないステージは Infinity */
+  /** 主人公（の中心）と締め切りのラインの距離（px）。後ろ側に入っていれば 0。締め切りがないステージは Infinity */
   deadlineDistance(): number {
-    const pos = this.deadlinePos();
-    if (!pos) return Infinity;
+    const f = this.deadlineFront();
+    if (!f) return Infinity;
     const p = this.player;
-    return Math.hypot(p.x + p.w / 2 - pos.x, p.y + p.h / 2 - pos.y);
+    const cx = p.x + p.w / 2;
+    const cy = p.y + p.h / 2;
+    if (this.inDeadlineZone(cx, cy)) return 0;
+    // ラインは向き (ux, uy) に直角で、長さ 2 * reach
+    const along = (cx - f.x) * f.ux + (cy - f.y) * f.uy;
+    const side = Math.abs(-(cx - f.x) * f.uy + (cy - f.y) * f.ux);
+    return Math.hypot(along, Math.max(0, side - DEADLINE.reach));
   }
 
-  /** 締め切りに触れた、または時間切れ（締め切りがゴールに着いた） */
+  /**
+   * 点 (x, y) が締め切りの後ろ側（もう通り過ぎたところ）か。
+   * 通り過ぎた道筋から reach 以内で、かつラインより後ろ。
+   */
+  inDeadlineZone(x: number, y: number): boolean {
+    const d = this.deadline;
+    const f = this.deadlineFront();
+    if (!d || !f) return false;
+    if ((x - f.x) * f.ux + (y - f.y) * f.uy > 0) return false; // ラインより前
+    const R = DEADLINE.reach;
+    for (let i = 1; i <= f.seg; i++) {
+      const a = d.pts[i - 1]!;
+      const b = i === f.seg ? f : d.pts[i]!;
+      const len = Math.hypot(b.x - a.x, b.y - a.y);
+      if (len > 0) {
+        const ux = (b.x - a.x) / len;
+        const uy = (b.y - a.y) / len;
+        const t = (x - a.x) * ux + (y - a.y) * uy;
+        const q = -(x - a.x) * uy + (y - a.y) * ux;
+        // 最初の区間は、スタートより手前もぜんぶ後ろ側
+        if ((t >= 0 || i === 1) && t <= len && Math.abs(q) <= R) return true;
+      }
+      // 曲がり角
+      if (i < f.seg && Math.hypot(x - d.pts[i]!.x, y - d.pts[i]!.y) <= R) return true;
+    }
+    return false;
+  }
+
+  /** 締め切りのラインに触れた（体のどこかが後ろ側に入った）、または時間切れ（締め切りがゴールに着いた） */
   private caughtByDeadline(): boolean {
     const d = this.deadline;
     if (!d) return false;
     if (this.time >= d.time) return true;
-    const pos = this.deadlinePos()!;
     const p = this.player;
-    const nx = clamp(pos.x, p.x, p.x + p.w);
-    const ny = clamp(pos.y, p.y, p.y + p.h);
-    return Math.hypot(nx - pos.x, ny - pos.y) < DEADLINE.radius;
+    const pts: [number, number][] = [
+      [p.x + p.w / 2, p.y + p.h / 2],
+      [p.x, p.y],
+      [p.x + p.w, p.y],
+      [p.x, p.y + p.h],
+      [p.x + p.w, p.y + p.h],
+    ];
+    return pts.some(([x, y]) => this.inDeadlineZone(x, y));
   }
 
   /** 締め切りに捕まった：少し見せてから、ステージを最初からやり直す */
@@ -1458,18 +1514,20 @@ function makeDeadlineTrack(path: [number, number][], time: number): DeadlineTrac
   return { pts, cum, total: cum[cum.length - 1]!, time };
 }
 
-/** 道のり s の地点 */
-function pointAt(d: DeadlineTrack, s: number): { x: number; y: number } {
+/** 道のり s の地点と、そこでの進む向き */
+function frontAt(d: DeadlineTrack, s: number): DeadlineFront {
   for (let i = 1; i < d.pts.length; i++) {
     if (s <= d.cum[i]! || i === d.pts.length - 1) {
       const a = d.pts[i - 1]!;
       const b = d.pts[i]!;
       const len = d.cum[i]! - d.cum[i - 1]!;
       const t = len > 0 ? clamp((s - d.cum[i - 1]!) / len, 0, 1) : 0;
-      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+      const ux = len > 0 ? (b.x - a.x) / len : 1;
+      const uy = len > 0 ? (b.y - a.y) / len : 0;
+      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, ux, uy, seg: i };
     }
   }
-  return { ...d.pts[0]! };
+  return { ...d.pts[0]!, ux: 1, uy: 0, seg: 1 };
 }
 
 /** 敵の当たり判定（x は中心、y は足元） */

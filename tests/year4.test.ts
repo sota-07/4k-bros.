@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEADLINE, Game, emptyInput } from '../src/game';
-import { TILE } from '../src/level';
+import { TILE, Tile, isSolidTile } from '../src/level';
 import { buildYear4 } from '../src/stages/year4';
 import { hopper, run, setupAt, stepper } from './bot';
 
@@ -328,7 +328,7 @@ describe('4年の締め切り', () => {
   });
 
   it('3 分を過ぎたら（締め切りがゴールに着いたら）、どこにいてもやり直しになる', () => {
-    const g = setup(165, 6);
+    const g = setup(171, 6); // ゴールより右で、ラインより前
     g.time = 179.9;
     g.update(1 / 60, emptyInput());
     expect(g.phase).toBe('play');
@@ -336,12 +336,72 @@ describe('4年の締め切り', () => {
     expect(g.phase).toBe('overdue');
   });
 
-  it('締め切りから離れていれば、曲がり角で締め切りが先に登り始めても捕まらない', () => {
-    const g = setup(36);
-    g.time = 33; // 締め切りは塔の登り口あたり
-    g.update(1 / 60, emptyInput());
-    expect(g.deadlineDistance()).toBeGreaterThan(DEADLINE.radius + 10);
-    expect(g.phase).toBe('play');
+  it('締め切りはライン：すぐ前なら平気だが、後ろ側に入ったら高く跳んでいてもアウト（飛び越せない）', () => {
+    const ahead = setup(20);
+    ahead.time = 30; // ラインは地上を右へ進んでいる（たての線）
+    const f = ahead.deadlineFront()!;
+    expect(f.ux).toBe(1);
+    ahead.player.x = f.x + 4;
+    ahead.update(1 / 60, emptyInput());
+    expect(ahead.phase).toBe('play');
+
+    const jumped = setup(20);
+    jumped.time = 30;
+    jumped.player.x = f.x - 20;
+    jumped.player.y = (G - 5) * TILE - jumped.player.h; // ジャンプの頂上より高い
+    jumped.update(1 / 60, emptyInput());
+    expect(jumped.phase).toBe('overdue');
+  });
+
+  it('登るところでは横向きのラインが下からせり上がる。上の机にいれば平気、塔の下に残るとアウト', () => {
+    const t = 42; // ラインは塔の途中
+    const up = setup(33, G - 15);
+    up.time = t;
+    const f = up.deadlineFront()!;
+    expect(f.uy).toBe(-1);
+    up.update(1 / 60, emptyInput());
+    expect(up.phase).toBe('play');
+
+    for (const x of [33, 39, 44]) {
+      const low = setup(x);
+      low.time = t;
+      low.update(1 / 60, emptyInput());
+      expect(low.phase, `x=${x}`).toBe('overdue');
+    }
+  });
+
+  it('3 分の直前には、ゴールのまわり以外に隠れられる場所はない', () => {
+    const g = new Game(buildYear4());
+    const lv = g.level;
+    const at = (x: number, y: number) => (y < 0 || y >= lv.height ? Tile.Empty : lv.tiles[y * lv.width + x]!);
+    const solid = (t: Tile) => isSolidTile(t) || t === Tile.OneWay;
+    g.time = 179;
+    const missed: string[] = [];
+    for (let y = 0; y < lv.height - 1; y++) {
+      for (let x = 0; x < 165; x++) {
+        if (solid(at(x, y)) || !solid(at(x, y + 1))) continue; // 立てる場所だけ
+        if (!g.inDeadlineZone(x * TILE + TILE / 2, y * TILE + TILE / 2)) missed.push(`${x},${y}`);
+      }
+    }
+    expect(missed).toEqual([]);
+  });
+
+  it('チェックポイントは、ボットが普通に進めば締め切りより十分前に通れる', () => {
+    // 各チェックポイントがラインに飲みこまれる時刻
+    const g = new Game(buildYear4());
+    const caughtAt = (x: number, y: number) => {
+      for (let t = 0; t < 180; t += 0.5) {
+        g.time = t;
+        if (g.inDeadlineZone(x * TILE + TILE / 2, y * TILE + TILE / 2)) return t;
+      }
+      return 180;
+    };
+    const cps = g.level.entities.filter((e) => e.kind === 'checkpoint').map((e) => caughtAt(e.x, e.y));
+    // 前のチェックポイントほど早く飲みこまれる（道筋どおりに進んでいる）
+    for (let i = 1; i < cps.length; i++) expect(cps[i]!).toBeGreaterThan(cps[i - 1]!);
+    // 最初のチェックポイントでも 20 秒近くある（ボットは A を数秒で抜ける）
+    expect(cps[0]!).toBeGreaterThan(18);
+    expect(sectionTimes.A1!).toBeLessThan(cps[0]! / 2);
   });
 
   it('締め切りに追いつかれずに進める：区間ごとにかかった時間の合計が 3 分より十分短い', () => {
