@@ -2468,13 +2468,21 @@ export class Renderer {
       dx = -4;
       hop = 7;
     } else if (mode !== 'blown' && dance === 2) {
-      // 横揺れダンス：足を大きく横に開いたまま、体重を左右に移して揺れる。
-      // 片腕を斜め上・もう片腕を真横 → 両腕を広げて真ん中 → 反対側 → 真ん中
+      // 横揺れダンス：片ひざを曲げて体重をのせ、もう片足を横へ伸ばして揺れる。
+      // 片側で決める → 両足をそろえてピョンと跳んで真ん中へ → 足を開いて反対側に着地 → 跳んで戻る
       const side = beat === 0 ? -1 : beat === 2 ? 1 : 0;
-      pose = side < 0 ? 'wideHit' : side > 0 ? 'wideHit2' : 'wideMid';
-      swayDir = side as -1 | 0 | 1;
-      dx = Math.sin((phase / 2) * Math.PI + Math.PI) * stepAmp * 0.8;
-      hop = -Math.abs(Math.cos(phase * Math.PI)) * 2 + 2; // 拍ごとにひざで小さく沈む
+      if (side !== 0) {
+        pose = side < 0 ? 'wideHit' : 'wideHit2';
+        swayDir = side as -1 | 1;
+        dx = side * stepAmp * 0.6;
+        hop = frac < 0.15 ? -2 : 0; // 着地した瞬間に沈む
+      } else {
+        // 前の側から次の側へ、跳びながら移る
+        const from = beat === 1 ? -1 : 1;
+        pose = 'wideMid';
+        dx = from * stepAmp * 0.6 * Math.cos(frac * Math.PI);
+        hop = Math.sin(frac * Math.PI) * 7;
+      }
       tilt = (dx / stepAmp) * 0.06;
     } else if (mode !== 'blown' && dance === 0) {
       // キレのあるダンス。片腕を斜め上へ突き上げて腰を落とす → 腕を交差 → 反対側へ → 腕を交差
