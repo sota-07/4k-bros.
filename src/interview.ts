@@ -50,7 +50,7 @@ export function interviewScript(s: InterviewStats): Script {
     { who: 'boss', text: 'どうぞ、おかけください。' },
     { who: 'hero', text: '失礼します！ よろしくお願いします！' },
     { who: 'boss', text: 'では、簡単に自己紹介をお願いします。' },
-    { who: 'hero', text: '単位を取るために走り回ってきました、\nシャー・シンです！' },
+    { who: 'hero', text: '単位を取るために走り回ってきました、\nシャー☆シンです！' },
     { who: 'boss', text: 'ほう、元気がいいですね。では、成績を確認させてください。', mood: 'happy' },
   ];
 
