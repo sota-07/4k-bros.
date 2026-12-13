@@ -274,10 +274,87 @@ const VOMIT = [
   '...................',
 ];
 
+/** リザルト用横揺れダンス：中央で軽く沈んでリズムを取る */
+const DANCE_MID_RAW = [
+  '...................',
+  '...................',
+  '.......hhHhh.......',
+  '......hhhhhhh......',
+  '.....hhhSsShhh.....',
+  '.....hhhssshhh.....',
+  '.....hhSsssShh.....',
+  '......Ssssss.......',
+  '......ssssss.......',
+  '.......sssss.......',
+  '........ss.........',
+  '......wwjjjww......',
+  '.....wjjwwwjjw.....',
+  '....wjjjJjjjjjw....',
+  '...wjj.jJjjj.jjw...',
+  '...wj..jjjjj..jw...',
+  '...wjs.jjjjj.sjw...',
+  '....ss.jjjjj.ss....',
+  '.......jjjjj.......',
+  '......wjjjjjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '......wjj.jjw......',
+  '.....wwww.wwww.....',
+  '...................',
+];
+
+/** リザルト用横揺れダンス1（左足で一歩ステップし、右足を軽く浮かせて上半身・両腕を左へユラッと横揺れ） */
+const DANCE1_RAW = [
+  '...................',
+  '......hhHhh........',
+  '.....hhhhhhh.......',
+  '....hhhSsShhh......',
+  '....hhhssshhh......',
+  '....hhSsssShh......',
+  '.ss..Ssssss........',
+  '.wj..ssssss........',
+  '..wj..sssss........',
+  '...wj..ss..........',
+  '....wwjjjww........',
+  '.....jjwwwjjw......',
+  '.....jjJjjjjw......',
+  '....wjjJjjjjw......',
+  '...ssjjjjjjw.......',
+  '......jjjjj........',
+  '......jjjjj........',
+  '......jjjjj........',
+  '.....wjjjjjw.......',
+  '.....wjj.jjw.......',
+  '.....wjj..jjw......',
+  '.....wjj..jjw......',
+  '.....wjj...jjw.....',
+  '.....wjj...jjw.....',
+  '.....wjj....jjw....',
+  '.....wjj....jjw....',
+  '.....wjj....www....',
+  '.....wjj...........',
+  '.....wjj...........',
+  '.....wjj...........',
+  '....wwww...........',
+  '...................',
+];
+
+function mirrorRows(rows: string[]): string[] {
+  return rows.map((r) => [...r].reverse().join(''));
+}
+
 export type PlayerPose =
   | 'stand' | 'idle2'
   | 'run1' | 'run2' | 'run3' | 'run4'
-  | 'jump' | 'fall' | 'climb' | 'carry' | 'carryRun' | 'vomit';
+  | 'jump' | 'fall' | 'climb' | 'carry' | 'carryRun' | 'vomit'
+  | 'danceMid' | 'dance1' | 'dance2';
 
 /** 足のいちばん下を、立ちと同じ行（下から 2 行目）にそろえる。走りの脚を開いたコマは元の絵だと浮いているため */
 function onGround(rows: string[]): string[] {
@@ -294,6 +371,9 @@ const RUN2 = [...HEAD, ...BODY_RUN2];
 /** 待機の呼吸：上半身ごと 1 ドット沈める（脚の行を 1 つ詰める） */
 const IDLE2 = ['.'.repeat(PLAYER_COLS), ...STAND.slice(0, 25), ...STAND.slice(26)];
 
+const DANCE_MID = onGround(DANCE_MID_RAW);
+const DANCE1 = onGround(DANCE1_RAW);
+
 const POSES: Record<PlayerPose, string[]> = {
   stand: STAND,
   idle2: IDLE2,
@@ -307,6 +387,9 @@ const POSES: Record<PlayerPose, string[]> = {
   carry: [...UPPER_CARRY, ...STAND.slice(20)],
   carryRun: onGround([...UPPER_CARRY, ...BODY_RUN1.slice(10)]),
   vomit: VOMIT,
+  danceMid: DANCE_MID,
+  dance1: DANCE1,
+  dance2: mirrorRows(DANCE1),
 };
 
 /** 吐いているポーズで、口のあたりの位置（絵の左上からのドット。縁取りの 1px を含む） */
