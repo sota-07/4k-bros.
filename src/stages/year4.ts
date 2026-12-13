@@ -112,14 +112,15 @@ export function buildYear4(): Level {
     theme: 'spring',
     name: '4年',
     subtitle: '',
-    hint: '締め切りに追いつかれる前に、卒論を提出しよう',
+    hint: '卒論モンスターを倒さないとゴールできないよ！ 締め切りにも追いつかれないように',
     targetTime: 150,
     width: W,
     height: H,
     tiles: b.tiles,
     entities: b.entities,
     kakomonLabel: 'エビデンス',
-    goalLabel: '卒論提出',
+    // 卒論モンスターを全部倒すまでゴールできない
+    goalLock: { kind: 'sotsuron', name: '卒論モンスター' },
     // 締め切りの道筋：スタートの後ろから、塔・壁・たて穴・机を登って、ゴールまで。
     // たて・よこだけで曲がるので、ラインは横に進むときは縦線、上に登るときは横線になる
     deadline: {

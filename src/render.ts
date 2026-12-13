@@ -508,7 +508,7 @@ export class Renderer {
   private drawGoal(game: Game): void {
     const ctx = this.ctx;
     const g = game.goal;
-    // 試験会場の入口
+    // ゴールの入口
     ctx.fillStyle = '#e9e1d2';
     ctx.fillRect(g.x - 10, g.y - 6, g.w + 20, g.h + 6);
     ctx.fillStyle = '#8b7a66';
@@ -529,7 +529,29 @@ export class Renderer {
     ctx.font = `bold 9px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(game.level.goalLabel ?? '試験会場', g.x + g.w / 2, g.y - 17 + bob);
+    ctx.fillText(game.level.goalLabel ?? 'ゴール', g.x + g.w / 2, g.y - 17 + bob);
+    // 倒さないといけない敵が残っている：扉に鎖とカギ
+    if (game.goalLockLeft() > 0) {
+      ctx.strokeStyle = '#8a8f9c';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(g.x + 1, g.y + 11);
+      ctx.lineTo(g.x + g.w - 1, g.y + g.h - 3);
+      ctx.moveTo(g.x + g.w - 1, g.y + 11);
+      ctx.lineTo(g.x + 1, g.y + g.h - 3);
+      ctx.stroke();
+      const lx = g.x + g.w / 2;
+      const ly = g.y + 24;
+      ctx.strokeStyle = '#e8c547';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(lx, ly - 3, 3, Math.PI, 0);
+      ctx.stroke();
+      ctx.fillStyle = '#e8c547';
+      ctx.fillRect(lx - 4.5, ly - 3, 9, 7);
+      ctx.fillStyle = '#6a4a10';
+      ctx.fillRect(lx - 0.5, ly - 1, 1, 3);
+    }
   }
 
   private drawCoins(game: Game): void {
@@ -1798,6 +1820,33 @@ export class Renderer {
       ctx.fillText('締切まで', x + 8, 53);
       ctx.font = `bold 13px ${FONT}`;
       ctx.fillText(formatTime(Math.ceil(left * 10) / 10), x + 58, 53);
+    }
+    // ゴールの前に倒す敵の数
+    const lock = game.level.goalLock;
+    if (lock) {
+      const total = game.goalLockTotal();
+      const done = total - game.goalLockLeft();
+      const lx = x + (game.deadline ? 118 : 0);
+      ctx.fillStyle = done >= total ? 'rgba(20,90,50,0.75)' : 'rgba(20,18,32,0.7)';
+      roundRect(ctx, lx, 42, 112, 22, 6);
+      ctx.fillStyle = done >= total ? '#b8f5c8' : '#ffffff';
+      ctx.font = `bold 11px ${FONT}`;
+      ctx.fillText(done >= total ? `${lock.name} 撃破！` : `${lock.name} ${done}/${total}`, lx + 8, 53);
+    }
+    // ゴールに入れなかった：まん中にお知らせ
+    if (lock && game.goalBlocked > 0 && game.phase === 'play') {
+      const a = Math.min(1, game.goalBlocked / 0.4);
+      ctx.globalAlpha = a;
+      const msg = `${lock.name}を倒さないとゴールできないよ！`;
+      ctx.font = `bold 15px ${FONT}`;
+      const tw = ctx.measureText(msg).width + 30;
+      ctx.fillStyle = 'rgba(90,10,24,0.88)';
+      roundRect(ctx, w / 2 - tw / 2, 78, tw, 32, 10);
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.fillText(msg, w / 2, 94);
+      ctx.textAlign = 'left';
+      ctx.globalAlpha = 1;
     }
 
     // 右上のボタン

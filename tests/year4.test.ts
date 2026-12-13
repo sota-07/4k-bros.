@@ -10,7 +10,7 @@ const setup = (tx: number, groundTy = G) => setupAt(buildYear4, tx, groundTy);
 const sectionTimes: Record<string, number> = {};
 
 describe('4年ステージ', () => {
-  it('必修 3 枚、単位コイン 36 枚、酒 2 本。卒論モンスターと既存の敵を組み合わせ、ゴールは「卒論提出」', () => {
+  it('必修 3 枚、単位コイン 36 枚、酒 2 本。卒論モンスターと既存の敵を組み合わせ、ゴールの看板は「ゴール」', () => {
     const g = new Game(buildYear4());
     expect(g.requiredTotal).toBe(3);
     expect(g.creditsTotal).toBe(36);
@@ -19,7 +19,8 @@ describe('4年ステージ', () => {
     expect(new Set(g.enemies.map((e) => e.kind))).toEqual(new Set(['sotsuron', 'zemi', 'suima', 'smaho', 'bed']));
     expect(g.enemies.length).toBeGreaterThanOrEqual(10);
     expect(g.enemies.filter((e) => e.ride).length).toBeGreaterThanOrEqual(3);
-    expect(g.level.goalLabel).toBe('卒論提出');
+    expect(g.level.goalLabel).toBeUndefined();
+    expect(g.level.goalLock?.kind).toBe('sotsuron');
   });
 
   it('A：寝坊の足場を渡り、谷の睡魔を跳び越えられる', () => {
@@ -247,11 +248,12 @@ describe('4年ステージ', () => {
     expect(g.player.y + g.player.h).toBe(6 * TILE);
   });
 
-  it('最後：エビデンスを拾い直して卒論モンスターに 2 回当て、スマホ頭を越えて卒論を提出できる', () => {
+  it('最後：エビデンスを拾い直して卒論モンスターに 2 回当て、スマホ頭を越えてゴールできる', () => {
     let ok = false;
     for (const runUp of [70, 100, 130]) {
       if (ok) break;
       const g = setup(140, 6);
+      for (const e of g.enemies) if (e.kind === 'sotsuron' && e.baseX < 50 * TILE) e.alive = false; // 塔の下の 1 体は倒してある
       const boss = g.enemies.find((e) => e.kind === 'sotsuron' && e.baseX > 140 * TILE)!;
       const ev = g.items.find((it) => it.kind === 'kakomon' && it.spawnX > 140 * TILE)!;
       const go = hopper([164.5, 169], runUp);
@@ -283,6 +285,37 @@ describe('4年ステージ', () => {
       if (ok) sectionTimes.last = g.time;
     }
     expect(ok).toBe(true);
+  });
+
+  it('卒論モンスターが 1 体でも残っていると、ゴールに入れず「倒さないとゴールできない」と出る', () => {
+    const g = setup(168, 6);
+    for (const e of g.enemies) if (e.kind === 'sotsuron' && e.baseX > 140 * TILE) e.alive = false; // 最後の 1 体だけ倒した
+    expect(g.goalLockLeft()).toBe(1);
+    run(g, 60 * 2, () => ({ right: true }));
+    expect(g.phase).toBe('play');
+    expect(g.goalBlocked).toBeGreaterThan(0);
+    // もう 1 体も倒すと入れる
+    for (const e of g.enemies) if (e.kind === 'sotsuron') e.alive = false;
+    g.player.x = 165 * TILE;
+    run(g, 60 * 2, () => ({ right: true }));
+    expect(g.phase).toBe('clear');
+  });
+
+  it('倒した卒論モンスターは、落ちても生き返らない（ほかの敵は戻る）。やり直しでは戻る', () => {
+    const g = setup(102, 20);
+    const boss = g.enemies.find((e) => e.kind === 'sotsuron' && e.baseX < 50 * TILE)!;
+    const zemi = g.enemies.find((e) => e.kind === 'zemi')!;
+    boss.alive = false;
+    zemi.alive = false;
+    g.player.y = 72 * TILE; // 下へ落ちる
+    for (let f = 0; f < 60 * 4 && g.falls === 0; f++) g.update(1 / 60, emptyInput());
+    for (let f = 0; f < 60 * 3 && g.phase !== 'play'; f++) g.update(1 / 60, emptyInput());
+    expect(g.falls).toBe(1);
+    expect(g.phase).toBe('play');
+    expect(boss.alive).toBe(false);
+    expect(zemi.alive).toBe(true);
+    g.reset();
+    expect(g.enemies.filter((e) => e.kind === 'sotsuron').every((e) => e.alive)).toBe(true);
   });
 
   it('中間地点は、卒論モンスターの射程やスマホ頭の引き寄せの外にある（止まっていても被弾しない）', () => {

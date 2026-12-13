@@ -327,6 +327,8 @@ export class Game {
   sakes: Sake[] = [];
   checkpoints: Checkpoint[] = [];
   goal = { x: 0, y: 0, w: 28, h: 40 };
+  /** ゴールに入ろうとして止められてからの残り表示時間（秒） */
+  goalBlocked = 0;
   particles: Particle[] = [];
   respawn = { x: 0, y: 0 };
   result: Report | null = null;
@@ -479,6 +481,7 @@ export class Game {
     const anyPressed = pressed('jump') || pressed('dash') || pressed('grab');
     this.phaseTime += dt;
     this.shake = Math.max(0, this.shake - dt);
+    this.goalBlocked = Math.max(0, this.goalBlocked - dt);
 
     switch (this.phase) {
       case 'intro':
@@ -829,8 +832,11 @@ export class Game {
         this.popText(cp.x, cp.y - 40, 'セーブ！', '#b8f5c8');
       }
     }
-    // ゴール
-    if (overlap(p, this.goal)) this.finish();
+    // ゴール（倒さないといけない敵が残っていたら入れない）
+    if (overlap(p, this.goal)) {
+      if (this.goalLockLeft() > 0) this.goalBlocked = 2.5;
+      else this.finish();
+    }
   }
 
   /** 敵や弾に当たった：吹っ飛んで被弾回数 +1（死なない） */
@@ -1069,6 +1075,8 @@ export class Game {
     }
     this.projectiles = [];
     for (const e of this.enemies) {
+      // ゴールのために倒した敵は、落ちても生き返らない（やり直しのときだけ戻る）
+      if (!e.alive && e.kind === this.level.goalLock?.kind) continue;
       e.alive = true;
       e.hp = e.maxHp;
       e.x = e.baseX;
@@ -1084,6 +1092,19 @@ export class Game {
     this.spawnPlayer();
     this.player.invuln = 1.0;
     this.setPhase('play');
+  }
+
+  /** ゴールの前に倒さないといけない敵の残り数（なければ 0） */
+  goalLockLeft(): number {
+    const lock = this.level.goalLock;
+    if (!lock) return 0;
+    return this.enemies.filter((e) => e.kind === lock.kind && e.alive).length;
+  }
+
+  /** ゴールの前に倒さないといけない敵の数 */
+  goalLockTotal(): number {
+    const lock = this.level.goalLock;
+    return lock ? this.enemies.filter((e) => e.kind === lock.kind).length : 0;
   }
 
   private finish(): void {
