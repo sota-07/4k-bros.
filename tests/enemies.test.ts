@@ -148,8 +148,8 @@ describe('4年の敵：卒論モンスター', () => {
   });
 });
 
-describe('3年・4年仮ステージの新敵配置', () => {
-  it('3年仮ステージにゼミ発表、4年仮ステージに卒論モンスターがいる', () => {
+describe('3年・4年ステージの新敵配置', () => {
+  it('3年ステージにゼミ発表、4年ステージに卒論モンスターがいる', () => {
     const y3 = new Game(STAGES.find((s) => s.id === 'y3')!.build());
     const y4 = new Game(STAGES.find((s) => s.id === 'y4')!.build());
     expect(y3.enemies.some((e) => e.kind === 'zemi')).toBe(true);
