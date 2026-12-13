@@ -1,13 +1,13 @@
 // 4 年が終わったあとの「就活の面接」シーン（DOM を使わない。描画は render.ts）
 // ・卒業できてもできなくても、4 年をクリアしたら流れる
-// ・あいさつ → GPA → 念のため単位 の順に聞かれて、成績が低いほどボコボコに言われる
+// ・あいさつ → GPA → 念のため単位 の順に聞かれて、成績が低いほど面接官が驚いて、ドン引きする（怒りはしない）
 // ・最後に「内定」か「お祈り」が出て、おしまい
 import { type InputState } from './game';
 import { PROMOTION, formatGpa } from './grading';
 
 export type Speaker = 'boss' | 'hero' | 'narration';
-/** 面接官の顔：ふつう・にっこり・あせり・おどろき・怒り */
-export type Mood = 'normal' | 'happy' | 'sweat' | 'shock' | 'angry';
+/** 面接官の顔：ふつう・にっこり・あせり・おどろき・ドン引き（怒りはしない） */
+export type Mood = 'normal' | 'happy' | 'sweat' | 'shock' | 'hiku';
 
 export interface Line {
   who: Speaker;
@@ -66,14 +66,15 @@ export function interviewScript(s: InterviewStats): Script {
     L.push({ who: 'boss', text: '授業、ちゃんと出てました？', mood: 'sweat' });
   } else if (s.gpa >= 0.8) {
     L.push({ who: 'boss', text: `GPA ${g}！？`, mood: 'shock', shake: true, big: true });
-    L.push({ who: 'boss', text: 'ほとんど「可」か「不可」じゃないですか！', mood: 'angry' });
+    L.push({ who: 'boss', text: 'ほとんど「可」か「不可」……ですね……。', mood: 'hiku' });
     L.push({ who: 'hero', text: 'す、すみません……寝坊の足場が消えてしまって……' });
-    L.push({ who: 'boss', text: '言い訳はけっこうです！', mood: 'angry', shake: true });
+    L.push({ who: 'boss', text: 'ね、寝坊の……足場……？', mood: 'hiku' });
   } else {
     L.push({ who: 'boss', text: `GPAが${g}！！！？？`, mood: 'shock', shake: true, big: true });
-    L.push({ who: 'boss', text: 'それ、ほぼ全部「不可」ってことですよね！？', mood: 'angry', shake: true });
+    L.push({ who: 'boss', text: 'え……それって、ほぼ全部「不可」……ですよね……？', mood: 'hiku' });
     L.push({ who: 'hero', text: '睡魔とスマホに勝てなくて……' });
-    L.push({ who: 'boss', text: 'よくその成績で面接に来ましたね！？', mood: 'angry', shake: true });
+    L.push({ who: 'boss', text: 'そ、そうですか……。', mood: 'hiku' });
+    L.push({ who: 'boss', text: '（よくこの成績で面接に来たな……）', mood: 'hiku' });
   }
 
   // 念のため単位
@@ -87,9 +88,9 @@ export function interviewScript(s: InterviewStats): Script {
     L.push({ who: 'boss', text: `${c}単位！？ 卒業まであと${need - c}単位もあるじゃないですか！`, mood: 'shock', shake: true });
   } else {
     L.push({ who: 'boss', text: `${c}単位！！？？`, mood: 'shock', shake: true, big: true });
-    L.push({ who: 'boss', text: '4年間、いったい何をしてたんですか！？', mood: 'angry' });
+    L.push({ who: 'boss', text: `4年間で……${c}単位……。`, mood: 'hiku' });
   }
-  if (!s.requiredOk) L.push({ who: 'boss', text: 'しかも、4年の必修まで落としてますよね？', mood: 'angry' });
+  if (!s.requiredOk) L.push({ who: 'boss', text: 'あれ……4年の必修も、落として……？', mood: 'hiku' });
 
   // 結果
   let verdict: Verdict;
@@ -103,7 +104,8 @@ export function interviewScript(s: InterviewStats): Script {
     L.push({ who: 'hero', text: '（……手ごたえ、なかったな）' });
   } else {
     verdict = 'oinori';
-    L.push({ who: 'boss', text: 'まずは卒業してから出直してきてください！', mood: 'angry', shake: true });
+    L.push({ who: 'boss', text: 'えっと……本日は、ありがとうございました……。', mood: 'hiku' });
+    L.push({ who: 'boss', text: 'まずは……卒業できるといいですね……。', mood: 'hiku' });
     L.push({ who: 'hero', text: 'し、失礼しました……！' });
   }
   return { lines: L, verdict };

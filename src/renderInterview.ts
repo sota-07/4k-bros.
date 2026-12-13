@@ -42,7 +42,8 @@ export function drawInterviewScene(ctx: CanvasRenderingContext2D, iv: Interview,
   ctx.scale(k, k);
   ctx.translate(sx, sy);
   drawRoom(ctx, SW, o.t);
-  if ((mood === 'shock' || mood === 'angry') && line.who === 'boss' && !iv.ending) drawFocusLines(ctx, bossX, 64, SW, lt, mood);
+  if (mood === 'shock' && line.who === 'boss' && !iv.ending) drawFocusLines(ctx, bossX, 64, SW, lt);
+  if (mood === 'hiku' && !iv.ending) drawDrawback(ctx, bossX, SW, o.t);
   drawSideInterviewer(ctx, bossX - 46, 'woman', mood, o.t);
   drawSideInterviewer(ctx, bossX + 46, 'man', mood, o.t);
   drawBoss(ctx, bossX, mood, talking && line.who === 'boss', o.t, lt);
@@ -169,14 +170,14 @@ function drawRoom(ctx: CanvasRenderingContext2D, SW: number, t: number): void {
   for (let y = FLOOR_Y + 8; y < SCENE_H; y += 10) ctx.fillRect(-20, y, SW + 40, 1);
 }
 
-/** 怒り・おどろきの集中線 */
-function drawFocusLines(ctx: CanvasRenderingContext2D, cx: number, cy: number, SW: number, lt: number, mood: Mood): void {
+/** おどろきの集中線 */
+function drawFocusLines(ctx: CanvasRenderingContext2D, cx: number, cy: number, SW: number, lt: number): void {
   const a = Math.max(0, 1 - lt / 2.2) * 0.9 + 0.1;
   ctx.save();
   ctx.globalAlpha = a;
-  ctx.fillStyle = mood === 'angry' ? 'rgba(200,40,40,0.18)' : 'rgba(60,70,160,0.14)';
+  ctx.fillStyle = 'rgba(60,70,160,0.14)';
   ctx.fillRect(-20, -20, SW + 40, SCENE_H + 40);
-  ctx.fillStyle = mood === 'angry' ? '#7a1a1a' : '#2a2a50';
+  ctx.fillStyle = '#2a2a50';
   const n = 44;
   for (let i = 0; i < n; i++) {
     const ang = (i / n) * Math.PI * 2 + hash(i) * 0.1;
@@ -189,6 +190,21 @@ function drawFocusLines(ctx: CanvasRenderingContext2D, cx: number, cy: number, S
     ctx.lineTo(cx + Math.cos(ang + wd) * r1, cy + Math.sin(ang + wd) * r1);
     ctx.closePath();
     ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** 引いている：面接官の後ろが青ざめて、上から縦線が下りてくる */
+function drawDrawback(ctx: CanvasRenderingContext2D, cx: number, SW: number, t: number): void {
+  ctx.save();
+  ctx.fillStyle = 'rgba(80,100,170,0.13)';
+  ctx.fillRect(-20, -20, SW + 40, SCENE_H + 40);
+  ctx.fillStyle = 'rgba(50,60,120,0.35)';
+  for (let i = 0; i < 16; i++) {
+    const x = cx - 60 + i * 8 + (hash(i) - 0.5) * 4;
+    const len = 26 + hash(i + 11) * 22;
+    const drop = Math.min(1, ((t * 0.8 + hash(i + 5)) % 1) * 3);
+    ctx.fillRect(Math.round(x), 0, 1, Math.round(len * drop));
   }
   ctx.restore();
 }
@@ -215,8 +231,9 @@ function drawDesk(ctx: CanvasRenderingContext2D, bossX: number, SW: number): voi
 
 function drawBoss(ctx: CanvasRenderingContext2D, x: number, mood: Mood, talking: boolean, t: number, lt: number): void {
   const bob = talking ? Math.round(Math.abs(Math.sin(t * 14)) * 1) : 0;
-  const jump = (mood === 'shock' || mood === 'angry') && lt < 0.25 ? -3 : 0;
-  const y = 58 + bob + jump; // 頭のてっぺん
+  const jump = mood === 'shock' && lt < 0.25 ? -3 : 0;
+  const lean = mood === 'hiku' ? -2 : 0; // 引いて、少しのけぞる
+  const y = 58 + bob + jump + lean; // 頭のてっぺん
   // 体（スーツ）
   ctx.fillStyle = '#2d3550';
   ctx.fillRect(x - 15, y + 20, 30, DESK_Y - (y + 20) + 2);
@@ -235,10 +252,10 @@ function drawBoss(ctx: CanvasRenderingContext2D, x: number, mood: Mood, talking:
   ctx.fillStyle = '#262d45';
   ctx.fillRect(x - 17, DESK_Y - 8, 10, 8);
   ctx.fillRect(x + 7, DESK_Y - 8, 10, 8);
-  ctx.fillStyle = mood === 'angry' ? '#e89a80' : '#f1c39c';
+  ctx.fillStyle = '#f1c39c';
   ctx.fillRect(x - 7, DESK_Y - 6, 14, 5);
   // 首と顔
-  const skin = mood === 'angry' ? '#ec9a82' : mood === 'shock' ? '#e8c8b4' : '#f1c39c';
+  const skin = mood === 'hiku' ? '#e2cfc6' : mood === 'shock' ? '#e8c8b4' : '#f1c39c';
   ctx.fillStyle = skin;
   ctx.fillRect(x - 3, y + 16, 6, 4);
   ctx.fillRect(x - 8, y + 2, 16, 16);
@@ -277,20 +294,17 @@ function drawBoss(ctx: CanvasRenderingContext2D, x: number, mood: Mood, talking:
     ctx.fillStyle = '#1a1620';
     ctx.fillRect(x - 4, y + 9, 1, 1);
     ctx.fillRect(x + 4, y + 9, 1, 1);
+  } else if (mood === 'hiku') {
+    // 点の目
+    ctx.fillRect(x - 4, y + 9, 1, 1);
+    ctx.fillRect(x + 4, y + 9, 1, 1);
   } else {
     ctx.fillRect(x - 5, y + 9, 2, 2);
     ctx.fillRect(x + 3, y + 9, 2, 2);
   }
   // まゆ
   ctx.fillStyle = '#6a6a74';
-  if (mood === 'angry') {
-    ctx.fillRect(x - 7, y + 4, 2, 1);
-    ctx.fillRect(x - 5, y + 5, 2, 1);
-    ctx.fillRect(x - 3, y + 6, 2, 1);
-    ctx.fillRect(x + 5, y + 4, 2, 1);
-    ctx.fillRect(x + 3, y + 5, 2, 1);
-    ctx.fillRect(x + 1, y + 6, 2, 1);
-  } else if (mood === 'sweat') {
+  if (mood === 'sweat' || mood === 'hiku') {
     ctx.fillRect(x - 6, y + 5, 2, 1);
     ctx.fillRect(x - 4, y + 4, 2, 1);
     ctx.fillRect(x + 2, y + 4, 2, 1);
@@ -304,10 +318,11 @@ function drawBoss(ctx: CanvasRenderingContext2D, x: number, mood: Mood, talking:
   const open = talking && Math.floor(t * 12) % 2 === 0;
   if (mood === 'shock') {
     ctx.fillRect(x - 2, y + 13, 4, 4);
-  } else if (mood === 'angry') {
-    ctx.fillRect(x - 4, y + 13, 8, 3);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(x - 3, y + 13, 6, 1);
+  } else if (mood === 'hiku') {
+    // ひきつった口
+    ctx.fillRect(x - 3, y + 14, 6, 1);
+    ctx.fillRect(x - 4, y + 15, 1, 1);
+    ctx.fillRect(x + 3, y + 15, 1, 1);
   } else if (mood === 'happy') {
     ctx.fillRect(x - 3, y + 13, 6, open ? 3 : 2);
     ctx.fillStyle = skin;
@@ -320,7 +335,18 @@ function drawBoss(ctx: CanvasRenderingContext2D, x: number, mood: Mood, talking:
     ctx.fillRect(x - 2, y + 14, 4, open ? 2 : 1);
   }
   // おまけの記号
-  if (mood === 'sweat' || mood === 'shock') drawSweat(ctx, x + 10, y + 3, t);
+  if (mood === 'sweat' || mood === 'shock' || mood === 'hiku') drawSweat(ctx, x + 10, y + 3, t);
+  if (mood === 'hiku') {
+    // 顔に青い縦線、汗をもう 1 つ、「……」
+    ctx.fillStyle = 'rgba(70,80,200,0.5)';
+    for (let i = 0; i < 6; i++) ctx.fillRect(x - 6 + i * 2.4, y + 2, 1, 6);
+    drawSweat(ctx, x - 11, y + 6, t + 0.5);
+    ctx.fillStyle = '#3a3a60';
+    ctx.font = `bold 9px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('……', x + 17, y - 2);
+  }
   if (mood === 'shock') {
     // 顔の青線
     ctx.fillStyle = 'rgba(70,80,200,0.55)';
@@ -331,26 +357,6 @@ function drawBoss(ctx: CanvasRenderingContext2D, x: number, mood: Mood, talking:
     ctx.textBaseline = 'middle';
     const p = Math.min(1, lt * 5);
     ctx.fillText('!!', x - 16, y - 2 - p * 3);
-  }
-  if (mood === 'angry') {
-    // 怒りマーク
-    ctx.fillStyle = '#d42f2f';
-    const vx = x + 6;
-    const vy = y + 1;
-    ctx.fillRect(vx, vy, 1, 2);
-    ctx.fillRect(vx + 2, vy, 1, 2);
-    ctx.fillRect(vx - 1, vy + 2, 2, 1);
-    ctx.fillRect(vx + 2, vy + 2, 2, 1);
-    ctx.fillRect(vx, vy + 3, 1, 2);
-    ctx.fillRect(vx + 2, vy + 3, 1, 2);
-    // ゆげ
-    ctx.fillStyle = 'rgba(255,255,255,0.8)';
-    for (let i = 0; i < 2; i++) {
-      const ph = (t * 1.5 + i * 0.5) % 1;
-      ctx.beginPath();
-      ctx.arc(x + (i ? 10 : -10), y - 2 - ph * 10, 2 + ph * 2, 0, Math.PI * 2);
-      ctx.fill();
-    }
   }
 }
 
@@ -395,7 +401,8 @@ function drawSideInterviewer(ctx: CanvasRenderingContext2D, x: number, kind: 'wo
   ctx.fillRect(x - 4, y + 8, 1, 2);
   ctx.fillRect(x + 3, y + 8, 1, 2);
   ctx.fillStyle = '#8a3a3a';
-  if (mood === 'shock' || mood === 'angry') ctx.fillRect(x - 1, y + 12, 2, 2);
+  if (mood === 'shock') ctx.fillRect(x - 1, y + 12, 2, 2);
+  else if (mood === 'hiku') ctx.fillRect(x - 2, y + 13, 4, 1);
   else ctx.fillRect(x - 2, y + 12, 4, 1);
   if (mood !== 'normal' && mood !== 'happy') drawSweat(ctx, x + 7, y + 3, t + (kind === 'man' ? 0.4 : 0));
   // 手元のメモ
@@ -418,7 +425,7 @@ function drawSeatedHero(ctx: CanvasRenderingContext2D, x: number, img: HTMLCanva
   ctx.fillRect(x - 9, seatY - 21, 18, 18);
   // 体：絵の 0〜20 行目（頭〜腰）
   const bob = talking ? Math.round(Math.abs(Math.sin(t * 12))) : 0;
-  const shrink = mood === 'angry' || mood === 'shock' ? 1 : 0; // 怒られると少し縮こまる
+  const shrink = mood === 'hiku' || mood === 'shock' ? 1 : 0; // 驚かれる・引かれると少し縮こまる
   const upper = 21;
   const ox = Math.round(x - img.width / 2);
   ctx.drawImage(img, 0, 0, img.width, upper, ox, seatY - upper + 1 + bob + shrink, img.width, upper);
@@ -434,8 +441,8 @@ function drawSeatedHero(ctx: CanvasRenderingContext2D, x: number, img: HTMLCanva
   ctx.fillStyle = '#2e3138';
   ctx.fillRect(x - 10, seatY + 4, 2, FLOOR_Y - seatY - 4);
   ctx.fillRect(x + 8, seatY + 4, 2, FLOOR_Y - seatY - 4);
-  // 怒られているあいだは汗
-  if (mood === 'angry' || mood === 'shock') drawSweat(ctx, x + 7, seatY - 19, t + 0.2);
+  // 驚かれる・引かれているあいだは汗
+  if (mood === 'hiku' || mood === 'shock') drawSweat(ctx, x + 7, seatY - 19, t + 0.2);
 }
 
 // ───────────── セリフ ─────────────
@@ -491,7 +498,7 @@ function drawBubble(
   const by = Math.max(bar + 10, ay - bh - 22);
   const tipY = ay - 2;
   const spiky = line.shake;
-  const fill = spiky ? (line.mood === 'angry' ? '#fff1ee' : '#fffbea') : '#ffffff';
+  const fill = spiky ? '#fffbea' : '#ffffff';
 
   ctx.save();
   ctx.lineWidth = 3;

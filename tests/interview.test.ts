@@ -20,13 +20,13 @@ describe('就活の面接シーン', () => {
     expect(s.lines[0]!.who).toBe('narration');
   });
 
-  it('GPA 0.4 だと「GPAが0.40！！！？？」とおどろかれ、ボコボコに言われてお祈り', () => {
+  it('GPA 0.4 だと「GPAが0.40！！！？？」とおどろかれ、ドン引きされてお祈り', () => {
     const s = interviewScript({ credits: 40, gpa: 0.4, requiredOk: false });
     const shock = s.lines.find((l) => l.text === 'GPAが0.40！！！？？')!;
     expect(shock.who).toBe('boss');
     expect(shock.mood).toBe('shock');
     expect(shock.shake).toBe(true);
-    expect(s.lines.filter((l) => l.who === 'boss' && l.mood === 'angry').length).toBeGreaterThanOrEqual(3);
+    expect(s.lines.filter((l) => l.who === 'boss' && l.mood === 'hiku').length).toBeGreaterThanOrEqual(3);
     expect(texts(s)).toContain('必修');
     expect(s.verdict).toBe('oinori');
   });
@@ -38,11 +38,20 @@ describe('就活の面接シーン', () => {
     expect(interviewScript({ credits: 130, gpa: 3.6, requiredOk: false }).verdict).toBe('oinori');
   });
 
-  it('成績が低いほど、怒られるセリフが多い', () => {
-    const angry = (c: number, g: number) => interviewScript({ credits: c, gpa: g, requiredOk: true }).lines.filter((l) => l.mood === 'angry' || l.mood === 'shock').length;
-    expect(angry(130, 3.6)).toBe(0);
-    expect(angry(90, 1.0)).toBeGreaterThan(angry(118, 2.0));
-    expect(angry(30, 0.3)).toBeGreaterThan(angry(90, 1.0));
+  it('成績が低いほど、驚かれたり引かれたりするセリフが多い', () => {
+    const hiku = (c: number, g: number) => interviewScript({ credits: c, gpa: g, requiredOk: true }).lines.filter((l) => l.mood === 'hiku' || l.mood === 'shock').length;
+    expect(hiku(130, 3.6)).toBe(0);
+    expect(hiku(90, 1.0)).toBeGreaterThan(hiku(118, 2.0));
+    expect(hiku(30, 0.3)).toBeGreaterThan(hiku(90, 1.0));
+  });
+
+  it('面接官は怒らない（「！」で責めるセリフがない）', () => {
+    for (const [c, g, r] of [[30, 0.3, false], [90, 1.0, true], [118, 2.0, true]] as const) {
+      const s = interviewScript({ credits: c, gpa: g, requiredOk: r });
+      for (const l of s.lines.filter((l) => l.who === 'boss' && l.mood !== 'shock' && l.mood !== 'happy')) {
+        expect(l.text, l.text).not.toMatch(/[！!]$/);
+      }
+    }
   });
 
   it('何もしなくても自動で進んで、最後に結果の札が出る。押すとステージ選択へもどる', () => {
