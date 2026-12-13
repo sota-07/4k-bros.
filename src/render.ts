@@ -1496,27 +1496,75 @@ export class Renderer {
     const { report, applied, sinceApplied, checking, sinceCheck, final, sinceFinal } = view;
     const cur = applied === 0 ? report.before : report.steps[applied - 1]!;
     const prev = applied <= 1 ? report.before : report.steps[applied - 2]!;
+    const s = report.stats;
     const t = game.phaseTime;
+    const hits = report.steps.length;
     const fresh = applied > 0 && !checking ? sinceApplied : 99;
+    const lastPen = applied > 0 ? s.penalties[applied - 1] : null;
+    const bigHit = lastPen === 'fall' || lastPen === 'vomit';
     // 必修が足りないと、チェックの途中で単位が全部ぶっとぶ
     const ngBlown = checking && !report.requiredOk && sinceCheck > 0.5;
+    const ryunenBlown = final && game.career?.event === 'ryunen';
+    const megaAge = ngBlown ? sinceCheck - 0.5 : ryunenBlown ? sinceFinal : 99;
     const credits = ngBlown ? 0 : cur.credits;
-    const hits = report.steps.length;
+
+    // 衝撃シェイク＆傾き（被弾ごと・大爆発時）
+    const hitShake = fresh < 0.42 ? Math.pow(1 - fresh / 0.42, 2) * (bigHit ? 14 : 8) : 0;
+    const preShake = checking && !report.requiredOk && sinceCheck <= 0.5 ? (sinceCheck / 0.5) * 4.5 : 0;
+    const megaShake = megaAge < 0.8 ? Math.pow(1 - megaAge / 0.8, 1.7) * 22 : 0;
+    const shakeAmp = Math.max(hitShake, preShake, megaShake);
+    const shakeX = shakeAmp > 0 ? Math.sin(t * 95) * shakeAmp : 0;
+    const shakeY = shakeAmp > 0 ? Math.cos(t * 117) * shakeAmp * 0.75 : 0;
+    const cardTilt =
+      megaAge < 0.55
+        ? Math.sin(megaAge * 36) * (1 - megaAge / 0.55) * 0.045
+        : fresh < 0.35
+          ? Math.sin(fresh * 42) * (1 - fresh / 0.35) * (bigHit ? 0.032 : 0.016)
+          : 0;
 
     const k = Math.min(1, t / 0.3);
-    ctx.fillStyle = `rgba(16,14,30,${0.6 * k})`;
+    ctx.fillStyle = `rgba(16,14,30,${0.64 * k})`;
     ctx.fillRect(0, 0, w, h);
-    const pw = Math.min(560, w - 40);
-    const ph = Math.min(330, h - 20);
+
+    // 画面サイズに合わせてリザルトを大きくスケール（PC でも画面いっぱいに見やすく）
+    const pw = 560;
+    const ph = 330;
+    const uiScale = Math.max(0.65, Math.min((w - 36) / pw, (h - 32) / ph, 1.9));
     const px = w / 2 - pw / 2;
     const py = h / 2 - ph / 2 + (1 - k) * 30;
+    const rowH = Math.min(36, (ph - 90) / 4.6);
+    const lx = px + 18;
+    const vx = px + 104;
+    const colR = px + pw * 0.6;
+    const credY = py + 32 + rowH * 0.85;
+    const blastX = vx + 24;
+    const blastY = credY;
+    const blastScreenX = w / 2 + (blastX - w / 2) * uiScale;
+    const blastScreenY = h / 2 + (blastY - h / 2) * uiScale;
 
-    // 成績表の紙
+    if (megaAge < 0.65) {
+      this.drawSpeedLines(blastScreenX, blastScreenY, w, h, 1 - megaAge / 0.65, '#ffe066', 28);
+    } else if (fresh < 0.28) {
+      this.drawSpeedLines(blastScreenX, blastScreenY, w, h, (1 - fresh / 0.28) * (bigHit ? 0.85 : 0.45), bigHit ? '#ff6b6b' : '#ffe680', bigHit ? 20 : 12);
+    }
+
+    // 画面全体に合わせて大きく表示
+    ctx.save();
+    ctx.translate(w / 2, h / 2);
+    ctx.scale(uiScale, uiScale);
+    ctx.translate(-w / 2, -h / 2);
+
+    // 成績表の紙（衝撃でガツンと揺れて傾く）
+    ctx.save();
+    ctx.translate(w / 2 + shakeX, h / 2 + shakeY);
+    ctx.rotate(cardTilt);
+    ctx.translate(-w / 2, -h / 2);
+
     ctx.fillStyle = '#2a2a33';
     roundRect(ctx, px - 3, py - 3, pw + 6, ph + 6, 6);
     ctx.fillStyle = '#fbf8ee';
     roundRect(ctx, px, py, pw, ph, 4);
-    ctx.fillStyle = '#2f5d8a';
+    ctx.fillStyle = megaAge < 0.35 ? '#c92a2a' : '#2f5d8a';
     ctx.fillRect(px, py, pw, 32);
     ctx.fillStyle = '#fff';
     ctx.font = `bold 16px ${FONT}`;
@@ -1524,12 +1572,7 @@ export class Renderer {
     ctx.textBaseline = 'middle';
     ctx.fillText(`成績表 ― ${game.level.name}`, w / 2, py + 16);
 
-    const s = report.stats;
-    const lx = px + 18;
-    const vx = px + 104;
-    const colR = px + pw * 0.6;
-    const rowH = Math.min(36, (ph - 90) / 4.6);
-    let ly = py + 32 + rowH * 0.85;
+    let ly = credY;
     const label = (text: string, y: number) => {
       ctx.textAlign = 'left';
       ctx.fillStyle = '#6b6b78';
@@ -1537,21 +1580,43 @@ export class Renderer {
       ctx.fillText(text, lx, y);
     };
 
-    // 単位：被弾が反映された直後は赤く光る
-    const credY = ly;
-    const flash = fresh < 0.4 || (ngBlown && sinceCheck < 0.9);
+    // 単位：ぶっとんだ瞬間に大きく跳ねて赤く光る
+    const flash = fresh < 0.42 || (ngBlown && sinceCheck < 1.1);
+    const numPop =
+      megaAge < 0.35 ? 1 + (1 - megaAge / 0.35) * 0.65 : fresh < 0.28 ? 1 + (1 - fresh / 0.28) * (bigHit ? 0.55 : 0.38) : 1;
     label('単位', credY);
-    ctx.fillStyle = flash ? '#d42f2f' : '#2a2a33';
-    ctx.font = `bold 20px ${FONT}`;
-    ctx.fillText(`${credits}`, vx, credY);
+    ctx.save();
+    ctx.translate(vx, credY);
+    ctx.scale(numPop, numPop);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = flash ? '#e02424' : '#2a2a33';
+    ctx.font = `bold 22px ${FONT}`;
+    ctx.fillText(`${credits}`, 0, 0);
+    ctx.restore();
+    ctx.font = `bold 22px ${FONT}`;
     const cw = ctx.measureText(`${credits}`).width;
     ctx.font = `bold 13px ${FONT}`;
     ctx.fillStyle = '#6b6b78';
-    ctx.fillText(` / ${s.creditsTotal} 単位`, vx + cw, credY + 2);
-    if (fresh < 0.6) {
-      ctx.fillStyle = `rgba(212,47,47,${1 - fresh / 0.6})`;
-      ctx.font = `bold 14px ${FONT}`;
-      ctx.fillText(`−${prev.credits - cur.credits}単位`, vx + 110, credY - fresh * 20);
+    ctx.textAlign = 'left';
+    ctx.fillText(` / ${s.creditsTotal} 単位`, vx + cw + 2, credY + 2);
+    if (fresh < 0.65) {
+      const lost = prev.credits - cur.credits;
+      const pop = fresh < 0.12 ? 0.8 + (fresh / 0.12) * 0.5 : 1.3 - ((fresh - 0.12) / 0.53) * 0.3;
+      const alpha = Math.min(1, (1 - fresh / 0.65) * 1.4);
+      ctx.save();
+      ctx.translate(vx + 114, credY - 4 - fresh * 34);
+      ctx.scale(pop, pop);
+      ctx.globalAlpha = alpha;
+      ctx.textAlign = 'left';
+      ctx.font = `bold ${bigHit ? 18 : 15}px ${FONT}`;
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = '#ffffff';
+      const lossText = `−${lost}単位!!`;
+      ctx.strokeText(lossText, 0, 0);
+      ctx.fillStyle = bigHit ? '#b8142c' : '#e02424';
+      ctx.fillText(lossText, 0, 0);
+      ctx.restore();
+      ctx.globalAlpha = 1;
     }
     ly += rowH;
 
@@ -1561,7 +1626,7 @@ export class Renderer {
     ctx.fillText(`${formatTime(s.time)}（目標 ${formatTime(s.targetTime)}）`, vx, ly);
     ly += rowH;
 
-    // 被弾のマーク（反映済みは薄くなる）
+    // 被弾のマーク（いま反映されたアイコンがドン！と弾ける）
     const hitsY = ly;
     label('被弾・転落', hitsY);
     const pens = s.penalties;
@@ -1574,25 +1639,37 @@ export class Renderer {
       const shown = Math.min(hits, maxIcons);
       for (let i = 0; i < shown; i++) {
         const done = i < applied;
+        const justHit = i === applied - 1 && fresh < 0.35;
         const cx = vx + 7 + i * 18;
         const kind = pens[i];
         const big = kind !== 'hit';
-        ctx.globalAlpha = done ? 0.25 : 1;
+        const iconPop = justHit ? 1 + (1 - fresh / 0.35) * 0.85 : 1;
+        ctx.save();
+        ctx.translate(cx, hitsY);
+        ctx.scale(iconPop, iconPop);
+        ctx.globalAlpha = justHit ? 1 : done ? 0.25 : 1;
         if (kind === 'vomit') {
-          // 吐いた：虹色の丸
-          const g = ctx.createLinearGradient(cx - 8, hitsY - 8, cx + 8, hitsY + 8);
-          ['#ff5a5a', '#ffb347', '#e0c020', '#3fbf6a', '#3a9be0', '#9a6ae0'].forEach((c, k) => g.addColorStop(k / 5, c));
+          const g = ctx.createLinearGradient(-8, -8, 8, 8);
+          ['#ff5a5a', '#ffb347', '#e0c020', '#3fbf6a', '#3a9be0', '#9a6ae0'].forEach((c, idx) => g.addColorStop(idx / 5, c));
           ctx.fillStyle = g;
         } else {
           ctx.fillStyle = kind === 'fall' ? '#5a2a8a' : '#d42f2f';
         }
         ctx.beginPath();
-        ctx.arc(cx, hitsY, big ? 8 : 7, 0, Math.PI * 2);
+        ctx.arc(0, 0, big ? 8 : 7, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = '#fff';
         ctx.font = `bold ${big ? 9 : 10}px ${FONT}`;
         ctx.textAlign = 'center';
-        ctx.fillText(kind === 'fall' ? '落' : kind === 'vomit' ? '吐' : '×', cx, hitsY + 0.5);
+        ctx.fillText(kind === 'fall' ? '落' : kind === 'vomit' ? '吐' : '×', 0, 0.5);
+        ctx.restore();
+        if (justHit) {
+          ctx.strokeStyle = `rgba(224,36,36,${1 - fresh / 0.35})`;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(cx, hitsY, 8 + fresh * 58, 0, Math.PI * 2);
+          ctx.stroke();
+        }
         ctx.globalAlpha = 1;
       }
       if (hits > shown) {
@@ -1621,14 +1698,14 @@ export class Renderer {
     ctx.font = `bold 15px ${FONT}`;
     ctx.fillText(`${s.required} / ${s.requiredTotal}`, vx, reqY);
     if (checking) {
-      const a = Math.min(1, sinceCheck / 0.25);
-      const sc = 1 + 0.8 * (1 - a);
+      const a = Math.min(1, sinceCheck / 0.2);
+      const sc = 1 + 1.1 * Math.pow(1 - a, 2);
       ctx.save();
       ctx.translate(vx + 64, reqY);
       ctx.scale(sc, sc);
       ctx.globalAlpha = a;
       ctx.textAlign = 'left';
-      ctx.font = `bold 15px ${FONT}`;
+      ctx.font = `bold 16px ${FONT}`;
       ctx.fillStyle = report.requiredOk ? '#2f8a4f' : '#d42f2f';
       ctx.fillText(report.requiredOk ? '✓ そろった！' : '✗ 足りない！', 0, 0);
       ctx.restore();
@@ -1639,30 +1716,11 @@ export class Renderer {
       ctx.fillText('チェック前…', vx + 64, reqY);
     }
 
-    // 被弾 1 回ごとに単位コインが飛んでいく。必修不足のときは全部
-    const flyCoins = (n: number, since: number, fromY: number) => {
-      for (let i = 0; i < n; i++) {
-        const tt = since * (1.3 + (i % 6) * 0.08);
-        const cx = vx + 20 + tt * (240 + (i % 7) * 50);
-        const cy = fromY - tt * (190 - (i % 5) * 25) + tt * tt * 280;
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.rotate(tt * 10 + i);
-        ctx.fillStyle = '#9a7417';
-        ctx.fillRect(-5, -7, 10, 14);
-        ctx.fillStyle = '#ffe680';
-        ctx.fillRect(-4, -6, 8, 12);
-        ctx.restore();
-      }
-    };
-    if (applied > 0 && sinceApplied < 0.8 && !checking) flyCoins(Math.max(1, prev.credits - cur.credits), sinceApplied, credY);
-    if (ngBlown && sinceCheck < 1.6) flyCoins(Math.min(24, Math.max(1, cur.credits)), sinceCheck - 0.5, credY);
-
     // 右側：GPA
     const gx = px + pw * 0.8;
     const gy = py + 32 + (ph - 32) * 0.3;
     const gpaIn = Math.min(1, Math.max(0, (t - 0.4) / 0.2));
-    const gpaChanged = fresh < 0.25;
+    const gpaChanged = fresh < 0.3;
     ctx.globalAlpha = gpaIn;
     ctx.textAlign = 'center';
     ctx.fillStyle = '#6b6b78';
@@ -1670,16 +1728,16 @@ export class Renderer {
     ctx.fillText(`${game.level.name}の GPA`, gx, gy - 34);
     ctx.save();
     ctx.translate(gx, gy);
-    const sc = gpaIn < 1 ? 1.8 - 0.8 * gpaIn : gpaChanged ? 1.3 - 1.2 * fresh : 1;
+    const sc = gpaIn < 1 ? 1.8 - 0.8 * gpaIn : gpaChanged ? 1 + (1 - fresh / 0.3) * (bigHit ? 0.5 : 0.35) : 1;
     ctx.scale(sc, sc);
-    ctx.fillStyle = gpaChanged ? '#d42f2f' : cur.gpa >= 3 ? '#c0392b' : cur.gpa >= 2 ? '#2a2a33' : '#6b6b78';
+    ctx.fillStyle = gpaChanged ? '#e02424' : cur.gpa >= 3 ? '#c0392b' : cur.gpa >= 2 ? '#2a2a33' : '#6b6b78';
     ctx.font = `bold 44px ${FONT}`;
     ctx.fillText(formatGpa(cur.gpa), 0, 2);
     ctx.restore();
     if (gpaChanged) {
-      ctx.fillStyle = `rgba(212,47,47,${1 - fresh / 0.4})`;
-      ctx.font = `bold 13px ${FONT}`;
-      ctx.fillText(`−${formatGpa(round2(prev.gpa - cur.gpa))}`, gx + 58, gy - 18 - fresh * 16);
+      ctx.fillStyle = `rgba(224,36,36,${1 - fresh / 0.35})`;
+      ctx.font = `bold 14px ${FONT}`;
+      ctx.fillText(`−${formatGpa(round2(prev.gpa - cur.gpa))}`, gx + 58, gy - 18 - fresh * 24);
     }
     ctx.globalAlpha = 1;
     if (hits > 0 && applied > 0) {
@@ -1689,7 +1747,6 @@ export class Renderer {
     }
 
     if (final) {
-      // 取得単位と通算成績
       const fy = gy + 54;
       ctx.fillStyle = report.after.credits > 0 ? '#2f5d8a' : '#6b6b78';
       ctx.font = `bold 15px ${FONT}`;
@@ -1729,32 +1786,219 @@ export class Renderer {
       ctx.fillText(applied === 0 ? (hits > 0 ? '被弾チェック前' : '') : '被弾チェック中…', gx, gy + 54);
     }
 
-    // 単位がぶっとんだ！（必修不足・留年のとき）
-    const blownAt = !report.requiredOk ? sinceCheck - 0.9 : final && game.career?.event === 'ryunen' ? sinceFinal - 0.3 : -1;
-    if (blownAt > 0 && (checking || final)) {
-      const a = Math.min(1, blownAt / 0.2);
-      const big = 1 + 0.5 * (1 - a);
-      ctx.save();
-      ctx.translate(px + pw * 0.38, py + ph * 0.8);
-      ctx.rotate(-0.06);
-      ctx.scale(big, big);
-      ctx.globalAlpha = a;
-      ctx.font = `bold 34px ${FONT}`;
-      ctx.lineWidth = 8;
-      ctx.strokeStyle = '#1a1626';
-      ctx.textAlign = 'center';
-      ctx.strokeText('単位がぶっとんだ！', 0, 0);
-      ctx.fillStyle = '#ff5a5a';
-      ctx.fillText('単位がぶっとんだ！', 0, 0);
-      ctx.restore();
-      ctx.globalAlpha = 1;
-    }
-
     ctx.textAlign = 'center';
     ctx.fillStyle = '#6b6b78';
     ctx.font = `12px ${FONT}`;
     if (!final) ctx.fillText('A / Space でスキップ', w / 2, py + ph - 12);
     else if (sinceFinal > 0.8) ctx.fillText('A / Space でステージ選択へ', w / 2, py + ph - 12);
+
+    ctx.restore(); // カードのシェイク・傾きを解除（コインとフラッシュは画面全体へ豪快に飛ぶ）
+
+    // ── 被弾ごとのぶっとび演出（衝撃波＋四方へ飛び散る単位コイン） ──
+    if (applied > 0 && fresh < 0.95) {
+      const lost = Math.max(1, prev.credits - cur.credits);
+      const count = Math.min(18, lost * 3 + (bigHit ? 4 : 2));
+      this.drawImpactBurst(blastX, blastY, fresh, bigHit ? 1.35 : 0.95, applied * 31);
+      this.drawImpactBurst(gx, gy, fresh, bigHit ? 0.75 : 0.5, applied * 53 + 7);
+      this.drawFlyingCoins(blastX, blastY, count, fresh, applied * 97, bigHit);
+    }
+
+    // ── 必修不足・留年：大爆発！単位コインが画面手前＆全方向へぶっとぶ ──
+    if (megaAge < 1.9) {
+      const burstCount = Math.min(42, Math.max(22, cur.credits + 16));
+      this.drawImpactBurst(blastX, blastY, megaAge, 2.2, 777);
+      this.drawFlyingCoins(blastX, blastY, burstCount, megaAge, 999, true, true);
+    }
+
+    // ノーミス＆必修クリアのご褒美キラキラ
+    if (hits === 0 && report.requiredOk && checking && sinceCheck < 1.6) {
+      for (let i = 0; i < 18; i++) {
+        const ang = (i / 18) * Math.PI * 2 + 0.2;
+        const dist = 30 + sinceCheck * (110 + (i % 4) * 35);
+        const alpha = Math.max(0, 1 - sinceCheck / 1.6);
+        ctx.fillStyle = i % 2 === 0 ? `rgba(255,218,75,${alpha})` : `rgba(110,224,160,${alpha})`;
+        ctx.fillRect(w / 2 + Math.cos(ang) * dist - 3, h / 2 + Math.sin(ang) * dist * 0.65 - 3, 6, 6);
+      }
+    }
+
+    // 単位がぶっとんだ！！（叩きつけスタンプ演出）
+    const blownAt = !report.requiredOk ? sinceCheck - 0.58 : ryunenBlown ? sinceFinal - 0.12 : -1;
+    if (blownAt > 0 && (checking || final)) {
+      const land = Math.min(1, blownAt / 0.18);
+      // 大きく迫ってからドン！と着地して少しバウンス
+      const big = land < 1 ? 2.8 - 1.8 * Math.pow(land, 0.55) : 1 + Math.sin((blownAt - 0.18) * 28) * Math.max(0, 1 - (blownAt - 0.18) * 3.5) * 0.12;
+      const sx = px + pw * 0.44;
+      const sy = py + ph * 0.77;
+      if (blownAt < 0.45) {
+        this.drawImpactBurst(sx, sy, blownAt, 1.4, 333);
+      }
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(-0.07);
+      ctx.scale(big, big);
+      ctx.globalAlpha = Math.min(1, blownAt / 0.08);
+      ctx.font = `bold 38px ${FONT}`;
+      ctx.lineWidth = 9;
+      ctx.strokeStyle = '#1a1626';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.strokeText('単位がぶっとんだ！', 0, 0);
+      ctx.fillStyle = '#ffe066';
+      ctx.fillText('単位がぶっとんだ！', 0, -2);
+      ctx.fillStyle = '#ff4757';
+      ctx.fillText('単位がぶっとんだ！', 0, 0);
+      ctx.restore();
+      ctx.globalAlpha = 1;
+    }
+
+    ctx.restore(); // uiScale を解除
+
+    // 画面全体のインパクトフラッシュ
+    if (applied > 0 && bigHit && fresh < 0.16) {
+      ctx.fillStyle = `rgba(255,70,70,${0.26 * (1 - fresh / 0.16)})`;
+      ctx.fillRect(0, 0, w, h);
+    }
+    if (megaAge < 0.22) {
+      const fa = 1 - megaAge / 0.22;
+      ctx.fillStyle = megaAge < 0.08 ? `rgba(255,255,255,${0.7 * fa})` : `rgba(255,60,60,${0.38 * fa})`;
+      ctx.fillRect(0, 0, w, h);
+    }
+  }
+
+  /** 衝撃波リングと放射スパーク */
+  private drawImpactBurst(cx: number, cy: number, age: number, power: number, seed: number): void {
+    const ctx = this.ctx;
+    if (age < 0 || age > 0.5) return;
+    const k = age / 0.5;
+    const alpha = Math.pow(1 - k, 1.5);
+    // 外側リング（黄金）
+    ctx.strokeStyle = `rgba(255,224,90,${alpha * 0.9})`;
+    ctx.lineWidth = Math.max(1, (1 - k) * 6 * power);
+    ctx.beginPath();
+    ctx.arc(cx, cy, (14 + k * 95) * power, 0, Math.PI * 2);
+    ctx.stroke();
+    // 内側リング（赤）
+    if (age < 0.32) {
+      const k2 = age / 0.32;
+      ctx.strokeStyle = `rgba(255,75,90,${(1 - k2) * 0.95})`;
+      ctx.lineWidth = Math.max(1, (1 - k2) * 5 * power);
+      ctx.beginPath();
+      ctx.arc(cx, cy, (8 + k2 * 64) * power, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    // 放射状の火花線
+    const lines = Math.round(10 * power);
+    for (let i = 0; i < lines; i++) {
+      const a = (i / lines) * Math.PI * 2 + hash01(seed + i) * 0.45;
+      const r0 = (12 + k * 75 * (0.7 + hash01(seed + i * 7) * 0.6)) * power;
+      const len = (18 + (1 - k) * 26) * power;
+      ctx.strokeStyle = i % 2 === 0 ? `rgba(255,236,130,${alpha})` : `rgba(255,100,100,${alpha})`;
+      ctx.lineWidth = Math.max(1, 3 * (1 - k));
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+      ctx.lineTo(cx + Math.cos(a) * (r0 + len), cy + Math.sin(a) * (r0 + len));
+      ctx.stroke();
+    }
+  }
+
+  /** 画面全体へ集中線を描く */
+  private drawSpeedLines(cx: number, cy: number, w: number, h: number, intensity: number, color: string, count: number): void {
+    const ctx = this.ctx;
+    if (intensity <= 0) return;
+    const outer = Math.hypot(w, h);
+    const inner = Math.min(w, h) * 0.24;
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.globalAlpha = intensity * 0.32;
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + (i % 3) * 0.04;
+      const spread = 0.014 + (i % 2) * 0.01;
+      const rIn = inner * (0.85 + (i % 3) * 0.14);
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * rIn, cy + Math.sin(a) * rIn);
+      ctx.lineTo(cx + Math.cos(a - spread) * outer, cy + Math.sin(a - spread) * outer);
+      ctx.lineTo(cx + Math.cos(a + spread) * outer, cy + Math.sin(a + spread) * outer);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /** 単位コインが勢いよく四方＆手前へぶっ飛ぶ演出 */
+  private drawFlyingCoins(cx: number, cy: number, n: number, age: number, seed: number, big: boolean, mega = false): void {
+    const ctx = this.ctx;
+    if (age < 0) return;
+    const maxT = mega ? 1.85 : 0.92;
+    if (age > maxT) return;
+    for (let i = 0; i < n; i++) {
+      const h1 = hash01(seed + i * 13 + 1);
+      const h2 = hash01(seed + i * 29 + 3);
+      const h3 = hash01(seed + i * 47 + 7);
+      // 少しだけ発射タイミングをずらすと弾幕感が出る
+      const delay = mega ? h3 * 0.12 : h3 * 0.04;
+      const tt = age - delay;
+      if (tt <= 0) continue;
+
+      // 射出角度：通常は右上〜全方向寄り、大爆発は360度全方位！
+      const ang = mega
+        ? h1 * Math.PI * 2
+        : -Math.PI * 0.85 + h1 * Math.PI * 1.15;
+      const spd = (mega ? 320 : big ? 280 : 230) + h2 * (mega ? 460 : 300);
+      const vx = Math.cos(ang) * spd;
+      const vy = Math.sin(ang) * spd - (mega ? 120 : 170);
+      const grav = mega ? 520 : 620;
+      const x = cx + vx * tt;
+      const y = cy + vy * tt + 0.5 * grav * tt * tt;
+
+      // 4枚に1枚は手前（カメラ方向）へズームしながら飛んでくる！
+      const towardCam = i % 4 === 0;
+      const zoom = towardCam ? 1 + tt * (mega ? 3.2 : 2.2) : 0.85 + h3 * 0.5;
+      const fade = Math.max(0, 1 - Math.pow(tt / maxT, 2.2));
+      const isRequiredMedal = mega && i % 9 === 0;
+
+      // 黄金の残像軌跡
+      ctx.globalAlpha = fade * 0.45;
+      for (let tr = 1; tr <= 2; tr++) {
+        const pt = Math.max(0, tt - tr * 0.028);
+        const tx = cx + vx * pt;
+        const ty = cy + vy * pt + 0.5 * grav * pt * pt;
+        ctx.fillStyle = isRequiredMedal ? '#ff8a5c' : '#ffe680';
+        const r = (isRequiredMedal ? 6 : 4) * zoom * (1 - tr * 0.25);
+        ctx.beginPath();
+        ctx.arc(tx, ty, Math.max(1.5, r), 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // コイン本体（3D スピン＋回転）
+      const spinX = Math.max(0.22, Math.abs(Math.cos(tt * (11 + h2 * 8) + i)));
+      const rot = tt * (h1 > 0.5 ? 10 : -10) + i;
+      ctx.save();
+      ctx.globalAlpha = fade;
+      ctx.translate(x, y);
+      ctx.rotate(rot);
+      ctx.scale(zoom * spinX, zoom);
+      const r = isRequiredMedal ? 11 : 8;
+      ctx.fillStyle = isRequiredMedal ? '#7a2c10' : '#8a6210';
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 1.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = isRequiredMedal ? '#ff9f2e' : '#ffd84d';
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = isRequiredMedal ? '#ffd580' : '#fff3a8';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.7, 0, Math.PI * 2);
+      ctx.fill();
+      // キラッと光るハイライト＆文字
+      ctx.fillStyle = isRequiredMedal ? '#8a2800' : '#8a5a00';
+      ctx.font = `bold ${isRequiredMedal ? 10 : 8}px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(isRequiredMedal ? '必' : '単', 0, 0.5);
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
   }
 
 }
@@ -1779,6 +2023,12 @@ function clamp(v: number, a: number, b: number): number {
 
 function mod(a: number, n: number): number {
   return ((a % n) + n) % n;
+}
+
+/** 0..1 の決定的ハッシュ（リザルト演出の飛び散り用） */
+function hash01(seed: number): number {
+  const x = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
+  return x - Math.floor(x);
 }
 
 export function cssVar(name: string): number {

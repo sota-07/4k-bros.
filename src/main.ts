@@ -1,4 +1,5 @@
 import { Game } from './game';
+import { makeReport } from './grading';
 import { Input } from './input';
 import { buildTestStage } from './level';
 import { Renderer, cssVar } from './render';
@@ -12,11 +13,51 @@ const renderer = new Renderer(ctx);
 const portraitTouch = matchMedia('(orientation: portrait) and (pointer: coarse)');
 
 const select = new StageSelect(loadProgress());
-// #test で操作テスト用の試験ステージ（ステージ選択は出さない）
-const testMode = location.hash === '#test';
-let game: Game | null = testMode ? new Game(buildTestStage()) : null;
+// #test で試験ステージ、#result / #result-ng でリザルト演出プレビュー
+let testMode = false;
+let game: Game | null = null;
 let stageId: StageId | null = null;
 let recorded = false;
+
+function startResultPreview(requiredOk: boolean): void {
+  const stage = STAGES[0]!;
+  testMode = false;
+  stageId = null;
+  recorded = true;
+  const g = new Game(stage.build());
+  g.phase = 'clear';
+  g.phaseTime = 0;
+  g.result = makeReport({
+    credits: 30,
+    creditsTotal: 36,
+    required: requiredOk ? 3 : 2,
+    requiredTotal: 3,
+    time: 62.4,
+    targetTime: stage.build().targetTime,
+    penalties: requiredOk ? ['hit', 'hit', 'fall', 'vomit'] : ['hit', 'fall'],
+  });
+  game = g;
+  input.menuMode = false;
+  renderer.resetCamera();
+}
+
+function applyHash(): void {
+  const hash = location.hash.slice(1);
+  if (hash === 'test') {
+    testMode = true;
+    stageId = null;
+    recorded = false;
+    game = new Game(buildTestStage());
+    input.menuMode = false;
+    renderer.resetCamera();
+  } else if (hash === 'result') {
+    startResultPreview(true);
+  } else if (hash === 'result-ng') {
+    startResultPreview(false);
+  }
+}
+applyHash();
+window.addEventListener('hashchange', applyHash);
 
 function startStage(id: StageId): void {
   const stage = STAGES.find((s) => s.id === id)!;
