@@ -66,14 +66,14 @@ describe('2年ステージ（仮）', () => {
     expect(g.player.x).toBeGreaterThan(73 * TILE);
   });
 
-  it('ふとんの上の寝坊の足場を渡りきれる（被弾なし）', () => {
+  it('寝坊の足場だけで谷を渡りきれる', () => {
     const g = setup(77);
     run(g, 60 * 8, hopper([84, 89, 94, 98, 103], 74), (g) => g.player.x > 102 * TILE);
-    expect(g.hits).toBe(0);
+    expect(g.falls).toBe(0);
     expect(g.player.x).toBeGreaterThan(102 * TILE);
   });
 
-  it('メガビタでスマホ頭を倒し、広い谷を越えて（必修 3 枚目）、2 体目も越えられる', () => {
+  it('メガビタでスマホ頭を倒し、広い谷を越えて（谷の上の単位も取れる）、2 体目も越えられる', () => {
     let ok = false;
     for (let throwDist = 100; throwDist <= 170 && !ok; throwDist += 10) {
       for (let hopDist = 30; hopDist <= 70 && !ok; hopDist += 8) {
@@ -109,7 +109,8 @@ describe('2年ステージ（仮）', () => {
           hold--;
           return { right: true, jump: hold > 0 };
         }, (g) => g.player.x > 138 * TILE);
-        ok = g.player.x > 138 * TILE && g.hits === 0 && g.falls === 0 && g.requiredTaken === 1;
+        const valleyCoin = g.coins.find((c) => c.x === 122 * TILE + TILE / 2)!;
+        ok = g.player.x > 138 * TILE && g.hits === 0 && g.falls === 0 && valleyCoin.taken;
       }
     }
     expect(ok).toBe(true);
@@ -122,21 +123,39 @@ describe('2年ステージ（仮）', () => {
     expect(g.player.x).toBeGreaterThan(173 * TILE);
   });
 
-  it('最後の睡魔をかわしてゴールできる', () => {
+  it('最後の睡魔を越え、二度寝ベッドのあいだの必修（3 枚目）を取ってゴールできる', () => {
     let cleared = false;
     for (let d = 20; d <= 60 && !cleared; d += 5) {
-      const g = setup(173);
-      const s = g.enemies.filter((e) => e.kind === 'suima').at(-1)!;
-      let hold = 0;
-      run(g, 60 * 12, (g) => {
-        const p = g.player;
-        if (p.onGround && hold <= 0 && s.alive && s.x > p.x && s.x - (p.x + p.w) < d) hold = 18;
-        hold--;
-        return { right: true, jump: hold > 0 };
-      });
-      cleared = g.phase === 'clear' && g.hits === 0;
+      for (let near = 4; near <= 40 && !cleared; near += 4) {
+        for (let hold0 = 6; hold0 <= 18 && !cleared; hold0 += 2) {
+          const g = setup(173);
+          const s = g.enemies.filter((e) => e.kind === 'suima').at(-1)!;
+          const beds = g.enemies.filter((e) => e.kind === 'bed');
+          let hold = 0;
+          run(g, 60 * 14, (g) => {
+            const p = g.player;
+            if (p.onGround && hold <= 0) {
+              if (s.alive && s.x > p.x && s.x - (p.x + p.w) < d) hold = 18;
+              const bed = beds.find((b) => b.alive && b.x - b.w / 2 > p.x);
+              if (bed && bed.x - bed.w / 2 - (p.x + p.w) < near) hold = hold0;
+            }
+            hold--;
+            return { right: true, jump: hold > 0 };
+          });
+          cleared = g.phase === 'clear' && g.hits === 0 && g.requiredTaken === 1;
+        }
+      }
     }
     expect(cleared).toBe(true);
+  });
+
+  it('二度寝ベッドに触ると爆発して被弾し、「二度寝！」と出てベッドは消える', () => {
+    const g = setup(184);
+    const bed = g.enemies.find((e) => e.kind === 'bed')!;
+    run(g, 60 * 3, () => ({ right: true }), (g) => g.hits > 0);
+    expect(g.hits).toBe(1);
+    expect(bed.alive).toBe(false);
+    expect(g.particles.some((q) => q.text === '二度寝！')).toBe(true);
   });
 
   it('酒は 5 本で、1 本目はスタートのすぐ先にある', () => {

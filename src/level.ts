@@ -8,13 +8,11 @@ export const enum Tile {
   OneWay = 2,
   /** 赤点トゲ。触れるとアウト */
   Spike = 3,
-  /** 二度寝ふとん（乗れる床。上にいると動きが鈍り、長くいると被弾） */
-  Futon = 4,
 }
 
 /** 体がぶつかる（通り抜けられない）マスか */
 export function isSolidTile(t: Tile): boolean {
-  return t === Tile.Solid || t === Tile.Futon;
+  return t === Tile.Solid;
 }
 
 export type ItemKind = 'kakomon' | 'energy' | 'megavita';
@@ -28,6 +26,8 @@ export type EntitySpec =
   | { kind: 'item'; item: ItemKind; x: number; y: number }
   | { kind: 'suima'; x: number; y: number; minX: number; maxX: number }
   | { kind: 'smaho'; x: number; y: number; minX: number; maxX: number }
+  /** 二度寝ベッド（x から 2 マス幅で地面に置く。触ると爆発して被弾） */
+  | { kind: 'bed'; x: number; y: number }
   /** 酒（触れると取る。光る → 酔う → 吐くかの抽選） */
   | { kind: 'sake'; x: number; y: number }
   /** 寝坊の足場：乗ると目覚ましが鳴って、少しすると消える（w マス幅） */

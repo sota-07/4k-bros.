@@ -277,10 +277,6 @@ export class Renderer {
           const under = ty < L.height - 1 && !isSolidTile(tileAt(L, tx, ty + 1)) && ty + 1 < L.height;
           const deep = !top && ty > 1 && isSolidTile(tileAt(L, tx, ty - 2));
           key = top ? 'grass' : under ? 'ceil' : (deep ? 'deep' : 'brick') + ((tx + ty) & 1);
-        } else if (t === Tile.Futon) {
-          const l = tileAt(L, tx - 1, ty) === Tile.Futon;
-          const r = tileAt(L, tx + 1, ty) === Tile.Futon;
-          key = 'futon' + (l ? '' : 'L') + (r ? '' : 'R') + ((tx & 1) ? 'b' : 'a');
         } else if (t === Tile.OneWay) {
           const l = tileAt(L, tx - 1, ty) === Tile.OneWay;
           const r = tileAt(L, tx + 1, ty) === Tile.OneWay;
@@ -336,18 +332,6 @@ export class Renderer {
       px(0, 4, 16, 1, '#7d5128');
       if (key.includes('L')) px(1, 5, 2, 11, '#6d6f7a');
       if (key.includes('R')) px(13, 5, 2, 11, '#6d6f7a');
-    } else if (key.startsWith('futon')) {
-      // 二度寝ふとん：水色の掛けぶとん（チェック柄）。左端に枕
-      px(0, 0, 16, 16, '#9c5a3c');
-      px(0, 0, 16, 11, '#e8eefc');
-      for (let i = 0; i < 16; i += 4) px(i + (key.endsWith('b') ? 2 : 0), 1, 2, 9, '#b9cdf5');
-      px(0, 4, 16, 2, '#b9cdf5');
-      px(0, 0, 16, 1, '#ffffff');
-      px(0, 10, 16, 2, '#8aa4d8');
-      if (key.includes('L')) {
-        px(0, -1, 7, 6, '#fffdf4');
-        px(0, 4, 7, 1, '#d8d2bd');
-      }
     } else if (key === 'spike') {
       // 赤点（赤ペンのトゲ）
       for (let i = 0; i < 2; i++) {
@@ -833,9 +817,64 @@ export class Renderer {
       ctx.fillStyle = `rgba(230,225,255,${1 - z})`;
       ctx.font = `bold ${6 + z * 4}px ${FONT}`;
       ctx.fillText('Z', x + 12 + z * 6, top - 2 - z * 12);
-    } else {
+    } else if (e.kind === 'smaho') {
       this.drawSmaho(e, x, y);
+    } else {
+      this.drawBed(e, x, y);
     }
+  }
+
+  /** 二度寝ベッド：木のわく、白い枕、赤い掛けぶとん。中でだれかが寝息を立てている */
+  private drawBed(e: Enemy, x: number, y: number): void {
+    const ctx = this.ctx;
+    // 32x18 の絵を 1.25 倍で描く（足元を中心に拡大）
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(1.25, 1.25);
+    ctx.translate(-x, -y);
+    const l = x - 16;
+    const r = (rx: number, ry: number, w: number, h: number, c: string) => {
+      ctx.fillStyle = c;
+      ctx.fillRect(l + rx, y - ry - h, w, h);
+    };
+    const breathe = Math.sin(e.t * 2.2) > 0.3 ? 1 : 0; // 寝息でふとんが少しふくらむ
+    // 脚
+    r(1, 0, 2, 3, '#4a2c16');
+    r(29, 0, 2, 3, '#4a2c16');
+    // 頭板（左・高い）と足板（右・低い）
+    r(0, 2, 4, 16, '#1e1410');
+    r(1, 3, 2, 14, '#8a5a34');
+    r(1, 15, 2, 1, '#b07a4a');
+    r(28, 2, 4, 10, '#1e1410');
+    r(29, 3, 2, 8, '#8a5a34');
+    r(29, 9, 2, 1, '#b07a4a');
+    // わく
+    r(3, 3, 26, 3, '#1e1410');
+    r(4, 3, 24, 2, '#6e4426');
+    // マットレス（白いシーツ）
+    r(4, 5, 24, 2, '#e9e4d8');
+    // 枕
+    r(4, 7, 8, 4 + breathe, '#1e1410');
+    r(5, 7, 6, 3 + breathe, '#fbf8ef');
+    r(5, 9 + breathe, 6, 1, '#ffffff');
+    // 掛けぶとん（赤）。枕側は白い折り返し
+    r(11, 5, 17, 6 + breathe, '#1e1410');
+    r(12, 5, 16, 5 + breathe, '#c8413a');
+    r(12, 9 + breathe, 16, 1, '#e26a5c');
+    r(12, 5, 2, 5 + breathe, '#f1ece0');
+    r(16, 5, 12, 1, '#9e2f2a');
+    ctx.restore();
+    // Zzz
+    const z = (e.t * 0.7) % 1;
+    ctx.fillStyle = `rgba(255,240,240,${1 - z})`;
+    ctx.font = `bold ${6 + z * 4}px ${FONT}`;
+    ctx.fillText('Z', x - 10 + z * 5, y - 26 - z * 12);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `bold 6px ${FONT}`;
+    ctx.strokeStyle = '#1a1626';
+    ctx.lineWidth = 2;
+    ctx.strokeText('二度寝', x + 4, y - 25);
+    ctx.fillText('二度寝', x + 4, y - 25);
   }
 
   /** 酒：ふわふわ浮かぶ徳利。まわりに虹色のきらきら */
@@ -1014,9 +1053,8 @@ export class Renderer {
     // 被弾後の無敵中は点滅（吐いているあいだは点滅させない）
     if (p.invuln > 0 && p.vomiting <= 0 && Math.floor(this.t * 16) % 2 === 0) ctx.globalAlpha = 0.3;
     const dx = Math.round(p.x + p.w / 2);
-    // ふとんの上では少し沈む
     // 絵の足元（いちばん下の行）を当たり判定の足元にそろえる
-    const dy = Math.round(p.y + p.h - PLAYER_ROWS + (p.onFuton ? 4 : 0));
+    const dy = Math.round(p.y + p.h - PLAYER_ROWS);
     ctx.save();
     ctx.translate(dx, dy);
     if (p.drunk > 0 && p.vomiting <= 0) {
@@ -1052,23 +1090,6 @@ export class Renderer {
         ctx.fillText('ヒック', dx + 9, dy - ph * 8);
         ctx.globalAlpha = 1;
       }
-    }
-    // 二度寝ゲージ（たまると被弾）
-    if (p.futonTime > 0.05) {
-      const k = Math.min(1, p.futonTime / P.futonHitTime);
-      const gx = dx - 10;
-      const gy = Math.round(p.y) - 10;
-      ctx.fillStyle = '#1a1626';
-      ctx.fillRect(gx - 1, gy - 1, 22, 5);
-      ctx.fillStyle = '#3d3f52';
-      ctx.fillRect(gx, gy, 20, 3);
-      ctx.fillStyle = k > 0.7 ? '#ff6b6b' : '#9fb4ff';
-      ctx.fillRect(gx, gy, Math.round(20 * k), 3);
-      ctx.fillStyle = '#fff';
-      ctx.font = `bold 6px ${FONT}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('ねむけ', dx, gy - 5);
     }
   }
 
