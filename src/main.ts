@@ -63,7 +63,8 @@ function howtoNext(): void {
   else backToSelect();
 }
 
-const GAME_URL = 'https://4k-bros.vercel.app/';
+// LINE などが前のページ情報を覚えていても、新しい共有カードが出るよう URL を少し変えておく（開くページは同じ）
+const GAME_URL = 'https://4k-bros.vercel.app/?share';
 
 /** いまの結果（成績表かおしまいの画面）をシェアする */
 function shareResult(): void {
