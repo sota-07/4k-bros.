@@ -78,12 +78,14 @@ function shareResult(): void {
     const head = perfect ? '完全単位死守！' : r.requiredOk ? '必修そろった！' : '単位がぶっとんだ…';
     text = `【GPA V】${game.level.name}の成績：${r.after.credits}単位・GPA ${formatGpa(r.after.gpa)}　${head}`;
   } else return;
+  // スマホでも PC でも同じ文になるよう、ハッシュタグは文に入れる
+  text += ' #GPAV';
   const nav = navigator as Navigator & { share?: (d: ShareData) => Promise<void> };
   if (nav.share) {
     nav.share({ text, url: GAME_URL }).catch(() => {});
     return;
   }
-  const q = new URLSearchParams({ text, url: GAME_URL, hashtags: 'GPAV' });
+  const q = new URLSearchParams({ text, url: GAME_URL });
   window.open(`https://x.com/intent/post?${q.toString()}`, '_blank', 'noopener');
 }
 
