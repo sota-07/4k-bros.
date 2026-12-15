@@ -18,7 +18,10 @@ export interface InterviewDrawOpts {
   hero: HTMLCanvasElement;
 }
 
-export function drawInterviewScene(ctx: CanvasRenderingContext2D, iv: Interview, o: InterviewDrawOpts): void {
+export type ShareRect = { x: number; y: number; w: number; h: number };
+
+/** おしまいの画面ではシェアボタンの場所を返す */
+export function drawInterviewScene(ctx: CanvasRenderingContext2D, iv: Interview, o: InterviewDrawOpts): ShareRect | null {
   const { w, h } = o;
   const line = iv.line;
   const lt = iv.ending ? 99 : iv.t;
@@ -64,10 +67,7 @@ export function drawInterviewScene(ctx: CanvasRenderingContext2D, iv: Interview,
   ctx.fillRect(0, 0, w, bar);
   ctx.fillRect(0, h - bar, w, bar);
 
-  if (iv.ending) {
-    drawEnding(ctx, iv, o);
-    return;
-  }
+  if (iv.ending) return drawEnding(ctx, iv, o);
 
   // セリフ
   const text = iv.visibleText();
@@ -83,6 +83,7 @@ export function drawInterviewScene(ctx: CanvasRenderingContext2D, iv: Interview,
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
   ctx.fillText(o.touch ? 'タップで次へ' : 'Space・A で次へ', w - 14, h - bar / 2);
+  return null;
 }
 
 /** いまの行より前で、面接官がした最後の顔 */
@@ -586,7 +587,7 @@ function drawNarration(ctx: CanvasRenderingContext2D, w: number, h: number, text
 
 // ───────────── おしまい ─────────────
 
-function drawEnding(ctx: CanvasRenderingContext2D, iv: Interview, o: InterviewDrawOpts): void {
+function drawEnding(ctx: CanvasRenderingContext2D, iv: Interview, o: InterviewDrawOpts): ShareRect | null {
   const { w, h } = o;
   const t = iv.endT;
   ctx.save();
@@ -682,6 +683,29 @@ function drawEnding(ctx: CanvasRenderingContext2D, iv: Interview, o: InterviewDr
       ctx.fillText(o.touch ? 'タップでステージ選択へ' : 'Space・A でステージ選択へ', cx, h * 0.84 + 26);
     }
   }
+  let share: ShareRect | null = null;
+  if (t > 1.2) {
+    const bw = 150;
+    const bh = 34;
+    share = { x: w - bw - 18, y: Math.round(h * 0.06) + 12, w: bw, h: bh };
+    drawShareButton(ctx, share, o.touch);
+  }
+  ctx.restore();
+  return share;
+}
+
+/** 「結果をシェア」ボタン（リザルトとおしまいの画面で共通） */
+export function drawShareButton(ctx: CanvasRenderingContext2D, r: ShareRect, touch: boolean, fs = 14): void {
+  ctx.save();
+  ctx.fillStyle = '#1d9bf0';
+  ctx.beginPath();
+  ctx.roundRect(r.x, r.y, r.w, r.h, r.h / 2);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `bold ${fs}px ${FONT}`;
+  ctx.fillText(touch ? '結果をシェア' : '結果をシェア (S)', r.x + r.w / 2, r.y + r.h / 2 + 1);
   ctx.restore();
 }
 

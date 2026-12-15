@@ -1,5 +1,5 @@
 import { Game } from './game';
-import { makeReport } from './grading';
+import { formatGpa, makeReport } from './grading';
 import { Input } from './input';
 import { Interview, type InterviewStats } from './interview';
 import { buildTestStage } from './level';
@@ -24,6 +24,73 @@ let interviewNext: InterviewStats | null = null;
 let game: Game | null = null;
 let stageId: StageId | null = null;
 let recorded = false;
+/** 遊び方（2 ページ）。終わったら then のステージを始める */
+let howto: { page: number; then: StageId | null } | null = null;
+const HOWTO_KEY = 'gpa5-howto-seen';
+
+function howtoSeen(): boolean {
+  try {
+    return localStorage.getItem(HOWTO_KEY) === '1';
+  } catch {
+    return true;
+  }
+}
+
+/** ステージ選択から始めるとき。はじめての 1 年は、先に遊び方を見せる */
+function chooseStage(id: StageId): void {
+  if (id === 'y1' && !howtoSeen()) {
+    howto = { page: 0, then: id };
+    input.menuMode = true;
+    return;
+  }
+  startStage(id);
+}
+
+function howtoNext(): void {
+  if (!howto) return;
+  if (howto.page === 0) {
+    howto.page = 1;
+    return;
+  }
+  const then = howto.then;
+  howto = null;
+  try {
+    localStorage.setItem(HOWTO_KEY, '1');
+  } catch {
+    // 保存できなくても遊べる
+  }
+  if (then) startStage(then);
+  else backToSelect();
+}
+
+const GAME_URL = 'https://4k-bros.vercel.app/';
+
+/** いまの結果（成績表かおしまいの画面）をシェアする */
+function shareResult(): void {
+  let text = '';
+  if (interview?.ending) {
+    const s = interview.stats;
+    const head = interview.verdict === 'naitei' ? '内定をもらいました！🎉' : 'お祈りメールが届きました…📩';
+    text = `【GPA V】最終面接の結果、${head}\n4年間で${s.credits}単位・GPA ${formatGpa(s.gpa)}`;
+  } else if (game?.result) {
+    const r = game.result;
+    const perfect = r.steps.length === 0 && r.requiredOk;
+    const head = perfect ? '完全単位死守！' : r.requiredOk ? '必修そろった！' : '単位がぶっとんだ…';
+    text = `【GPA V】${game.level.name}の成績：${r.after.credits}単位・GPA ${formatGpa(r.after.gpa)}　${head}`;
+  } else return;
+  const nav = navigator as Navigator & { share?: (d: ShareData) => Promise<void> };
+  if (nav.share) {
+    nav.share({ text, url: GAME_URL }).catch(() => {});
+    return;
+  }
+  const q = new URLSearchParams({ text, url: GAME_URL, hashtags: 'GPAV' });
+  window.open(`https://x.com/intent/post?${q.toString()}`, '_blank', 'noopener');
+}
+
+function hitShare(x: number, y: number): boolean {
+  const b = renderer.shareButton;
+  return !!b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
+}
 
 function startResultPreview(mode: 'ok' | 'perfect' | 'ng'): void {
   const stage = STAGES[0]!;
@@ -79,6 +146,12 @@ function applyHash(): void {
     return;
   }
   interview = null;
+  if (hash === 'howto') {
+    game = null;
+    howto = { page: 0, then: null };
+    input.menuMode = true;
+    return;
+  }
   if (hash === 'test') {
     testMode = true;
     stageId = null;
@@ -188,6 +261,14 @@ async function toggleFullscreen(): Promise<void> {
 }
 
 input.onTap = (x, y) => {
+  if (hitShare(x, y)) {
+    shareResult();
+    return;
+  }
+  if (howto) {
+    howtoNext();
+    return;
+  }
   if (interview) {
     interview.tap();
     return;
@@ -196,7 +277,7 @@ input.onTap = (x, y) => {
     const card = renderer.selectCards.find((c) => x >= c.x && x <= c.x + c.w && y >= c.y - 50 && y <= c.y + c.h);
     if (card) {
       const id = select.choose(card.index);
-      if (id) startStage(id);
+      if (id) chooseStage(id);
     }
     return;
   }
@@ -210,6 +291,11 @@ input.onTap = (x, y) => {
 };
 input.onKey = (code) => {
   if (code === 'KeyF') void toggleFullscreen();
+  if (code === 'KeyS' && renderer.shareButton) shareResult();
+  if (howto && (code === 'Enter' || code === 'Space')) {
+    howtoNext();
+    return;
+  }
   if (interview && code === 'Escape') interview.done = true;
   if (!game) return;
   if (code === 'KeyR') game.reset();
@@ -226,7 +312,9 @@ function frame(now: number): void {
   if (!portraitTouch.matches) {
     acc += dt;
     while (acc >= STEP) {
-      if (interview) {
+      if (howto) {
+        // 遊び方を出しているあいだは何も進めない（次へはタップか Space・Enter）
+      } else if (interview) {
         interview.update(STEP, state);
         if (interview.done) {
           interview = null;
@@ -238,7 +326,7 @@ function frame(now: number): void {
         if (game.exitRequested) backToSelect();
       } else {
         const id = select.update(STEP, state);
-        if (id) startStage(id);
+        if (id) chooseStage(id);
       }
       acc -= STEP;
     }
@@ -246,11 +334,13 @@ function frame(now: number): void {
   if (interview) renderer.drawInterview(interview, input.touchMode, dt);
   else if (game) renderer.draw(game, input, dt);
   else renderer.drawSelect(select, input.touchMode, dt);
+  if (howto) renderer.drawHowto(howto.page, input.touchMode);
+  input.tapZones = renderer.shareButton && game ? [renderer.shareButton] : [];
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
 // テスト・デバッグ用
 Object.assign(window as object, {
-  __app: { get game() { return game; }, get interview() { return interview; }, select, startStage, startInterview, backToSelect },
+  __app: { get game() { return game; }, get interview() { return interview; }, get howto() { return howto; }, renderer, select, startStage, startInterview, backToSelect },
 });

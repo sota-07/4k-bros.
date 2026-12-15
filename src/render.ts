@@ -4,7 +4,7 @@ import { GRADING, PROMOTION, formatGpa, round2 } from './grading';
 import { type ButtonId, BUTTON_LABEL, type Input } from './input';
 import { type DecorKind, TILE, Tile, isSolidTile, tileAt } from './level';
 import type { Interview } from './interview';
-import { drawInterviewScene } from './renderInterview';
+import { type ShareRect, drawInterviewScene, drawShareButton } from './renderInterview';
 import type { StageSelect } from './select';
 import { PLAYER_ROWS, PLAYER_SPRITE_W, type PlayerPose, type PlayerSprites, VOMIT_MOUTH, bakePlayerSprites } from './sprites';
 import { STAGES, cumulativeGpa, isUnlocked, totalCredits, unlockHint } from './stages';
@@ -37,6 +37,9 @@ export class Renderer {
   viewW = 480;
   /** HUD のボタン（CSS px） */
   hudButtons: { id: HudButtonId; x: number; y: number; r: number }[] = [];
+  /** 「結果をシェア」ボタンの場所（出ていないときは null） */
+  shareButton: ShareRect | null = null;
+  private touchMode = false;
   /** ステージ選択のカード（CSS px） */
   selectCards: { index: number; x: number; y: number; w: number; h: number }[] = [];
   canFullscreen = false;
@@ -55,6 +58,8 @@ export class Renderer {
 
   draw(game: Game, input: Input, dt: number): void {
     this.t += dt;
+    this.shareButton = null;
+    this.touchMode = input.touchMode;
     const ctx = this.ctx;
     const cw = ctx.canvas.width;
     const ch = ctx.canvas.height;
@@ -1525,7 +1530,84 @@ export class Renderer {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     const w = ctx.canvas.width / this.dpr;
     const h = ctx.canvas.height / this.dpr;
-    drawInterviewScene(ctx, iv, { w, h, t: this.t, touch, hero: this.sprites.stand.normal });
+    this.shareButton = drawInterviewScene(ctx, iv, { w, h, t: this.t, touch, hero: this.sprites.stand.normal });
+    ctx.restore();
+  }
+
+  // ───────────── 遊び方（はじめて 1 年を遊ぶときの 2 ページ） ─────────────
+
+  drawHowto(page: number, touch: boolean): void {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    const sw = ctx.canvas.width / this.dpr;
+    const sh = ctx.canvas.height / this.dpr;
+    ctx.fillStyle = 'rgba(16,14,30,0.72)';
+    ctx.fillRect(0, 0, sw, sh);
+    // 大きい画面（PC）では、画面に合わせて大きく見せる
+    const k = clamp(Math.min(sw / 560, sh / 330), 1, 1.8);
+    ctx.scale(k, k);
+    const w = sw / k;
+    const h = sh / k;
+    const cw = Math.min(440, w - 40);
+    const chh = Math.min(260, h - 36);
+    const x = w / 2 - cw / 2;
+    const y = h / 2 - chh / 2;
+    ctx.fillStyle = '#fbf7ec';
+    roundRect(ctx, x, y, cw, chh, 14);
+    ctx.fillStyle = '#2c3a5a';
+    ctx.beginPath();
+    ctx.roundRect(x, y, cw, 38, [14, 14, 0, 0]);
+    ctx.fill();
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#ffcf33';
+    ctx.font = `bold 17px ${FONT}`;
+    ctx.fillText(page === 0 ? 'あそびかた　操作' : 'あそびかた　ルール', x + 18, y + 20);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `bold 13px ${FONT}`;
+    ctx.fillText(`${page + 1} / 2`, x + cw - 18, y + 20);
+
+    const rows: [string, string][] =
+      page === 0
+        ? touch
+          ? [['左の十字キー', '移動'], ['A', 'ジャンプ'], ['B', 'ダッシュ'], ['X', 'つかむ・投げる']]
+          : [['A / D', '移動'], ['W・Space', 'ジャンプ'], ['Shift・J', 'ダッシュ'], ['E・K', 'つかむ・投げる']]
+        : [['コイン', '単位。「必」のコインは必修'], ['敵・転落', '単位と GPA がダウン'], ['ゴール', '必修をそろえてゴールで進級'], ['目標', '4年間で124単位、そして卒業！']];
+    const rowH = Math.min(36, (chh - 38 - 62) / rows.length);
+    const keyW = page === 0 ? 118 : 92;
+    rows.forEach(([k, v], i) => {
+      const ry = y + 50 + i * rowH;
+      ctx.fillStyle = page === 0 ? '#2c3a5a' : '#127a84';
+      roundRect(ctx, x + 20, ry, keyW, rowH - 7, 7);
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.font = `bold 13px ${FONT}`;
+      ctx.fillText(k, x + 20 + keyW / 2, ry + (rowH - 7) / 2 + 1);
+      ctx.fillStyle = '#2a2a33';
+      ctx.textAlign = 'left';
+      ctx.font = `15px ${FONT}`;
+      ctx.fillText(v, x + 32 + keyW, ry + (rowH - 7) / 2 + 1);
+    });
+
+    // 次へ（最後のページは「はじめる」）
+    const bw = 150;
+    const bh = 34;
+    const bx = x + cw / 2 - bw / 2;
+    const by = y + chh - bh - 14;
+    ctx.fillStyle = '#e07a1f';
+    roundRect(ctx, bx, by, bw, bh, bh / 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.font = `bold 15px ${FONT}`;
+    ctx.fillText(page === 0 ? '次へ ▶' : 'はじめる ▶', bx + bw / 2, by + bh / 2 + 1);
+    if (!touch) {
+      ctx.fillStyle = '#8a8698';
+      ctx.font = `11px ${FONT}`;
+      ctx.textAlign = 'right';
+      ctx.fillText('Space・Enter', x + cw - 16, by + bh / 2 + 1);
+    }
     ctx.restore();
   }
 
@@ -1538,6 +1620,7 @@ export class Renderer {
 
   drawSelect(sel: StageSelect, touch: boolean, dt: number): void {
     this.t += dt;
+    this.shareButton = null;
     const ctx = this.ctx;
     const cw = ctx.canvas.width;
     const ch = ctx.canvas.height;
@@ -1567,9 +1650,9 @@ export class Renderer {
     ctx.font = `bold ${compact ? 22 : 26}px ${FONT}`;
     ctx.lineWidth = 6;
     ctx.strokeStyle = '#16142a';
-    ctx.strokeText('単位ぶっとび君', w / 2, titleY);
+    ctx.strokeText('GPA V', w / 2, titleY);
     ctx.fillStyle = '#ffcf33';
-    ctx.fillText('単位ぶっとび君', w / 2, titleY);
+    ctx.fillText('GPA V', w / 2, titleY);
     ctx.font = `bold 12px ${FONT}`;
     ctx.fillStyle = '#ffffff';
     ctx.fillText('ステージをえらぶ', w / 2, titleY + (compact ? 20 : 24));
@@ -2471,6 +2554,16 @@ export class Renderer {
     }
 
     ctx.restore(); // uiScale を解除
+
+    // 最終結果が出たら「結果をシェア」ボタン（成績表の右下）
+    if (final && sinceFinal > 0.8) {
+      const s = uiScale;
+      const bw = 132 * s;
+      const bh = 28 * s;
+      const r = { x: w / 2 + (pw / 2 - 14) * s - bw, y: h / 2 + (ph / 2 - 12) * s - bh, w: bw, h: bh };
+      drawShareButton(ctx, r, this.touchMode, 12.5 * s);
+      this.shareButton = r;
+    }
 
     // 画面全体のインパクト／祝福フラッシュ
     if (applied > 0 && bigHit && fresh < 0.16) {
