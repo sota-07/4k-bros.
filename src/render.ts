@@ -39,6 +39,10 @@ export class Renderer {
   hudButtons: { id: HudButtonId; x: number; y: number; r: number }[] = [];
   /** 「結果をシェア」ボタンの場所（出ていないときは null） */
   shareButton: ShareRect | null = null;
+  /** 体験モードではシェアボタンを出さない */
+  hideShare = false;
+  /** 体験モードの確認の「はい／いいえ」 */
+  kioskButtons: { yes: ShareRect | null; no: ShareRect | null } = { yes: null, no: null };
   private touchMode = false;
   /** ステージ選択のカード（CSS px） */
   selectCards: { index: number; x: number; y: number; w: number; h: number }[] = [];
@@ -1530,7 +1534,110 @@ export class Renderer {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     const w = ctx.canvas.width / this.dpr;
     const h = ctx.canvas.height / this.dpr;
-    this.shareButton = drawInterviewScene(ctx, iv, { w, h, t: this.t, touch, hero: this.sprites.stand.normal });
+    const share = drawInterviewScene(ctx, iv, { w, h, t: this.t, touch, share: !this.hideShare, hero: this.sprites.stand.normal });
+    this.shareButton = this.hideShare ? null : share;
+    ctx.restore();
+  }
+
+  // ───────────── 展示用の体験モード ─────────────
+
+  private overlayBegin(): { w: number; h: number } {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    const sw = ctx.canvas.width / this.dpr;
+    const sh = ctx.canvas.height / this.dpr;
+    const k = clamp(Math.min(sw / 560, sh / 330), 1, 1.8);
+    ctx.scale(k, k);
+    ctx.textBaseline = 'middle';
+    return { w: sw / k, h: sh / k };
+  }
+
+  /** ステージ選択の左下に「体験モード」 */
+  drawKioskBadge(): void {
+    const ctx = this.ctx;
+    const { h } = this.overlayBegin();
+    const x = 10 + this.safe.left;
+    ctx.fillStyle = 'rgba(0,120,170,0.85)';
+    roundRect(ctx, x, h - 34, 92, 24, 12);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.font = `bold 12px ${FONT}`;
+    ctx.fillText('体験モード', x + 46, h - 21);
+    ctx.restore();
+  }
+
+  /** 体験モードにする／解除するかの確認 */
+  drawKioskAsk(mode: 'on' | 'off', touch: boolean): void {
+    const ctx = this.ctx;
+    const sw = ctx.canvas.width / this.dpr;
+    const { w, h } = this.overlayBegin();
+    const k = sw / w;
+    ctx.fillStyle = 'rgba(10,8,20,0.7)';
+    ctx.fillRect(0, 0, w, h);
+    const cw = Math.min(400, w - 40);
+    const chh = 190;
+    const x = w / 2 - cw / 2;
+    const y = h / 2 - chh / 2;
+    ctx.fillStyle = '#fbf7ec';
+    roundRect(ctx, x, y, cw, chh, 14);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#2c3a5a';
+    ctx.font = `bold 19px ${FONT}`;
+    ctx.fillText(mode === 'on' ? '体験モードにしますか？' : '体験モードを解除しますか？', w / 2, y + 36);
+    ctx.fillStyle = '#5a5668';
+    ctx.font = `12px ${FONT}`;
+    const note =
+      mode === 'on'
+        ? ['展示用のモードです。50 秒操作がないと、', '成績を消してステージ選択に戻ります']
+        : ['無操作で戻る機能を止めて、', 'ふだんの遊び方に戻します'];
+    note.forEach((l, i) => ctx.fillText(l, w / 2, y + 68 + i * 18));
+    const bw = 130;
+    const bh = 38;
+    const by = y + chh - bh - 18;
+    const yes = { x: w / 2 - bw - 8, y: by, w: bw, h: bh };
+    const no = { x: w / 2 + 8, y: by, w: bw, h: bh };
+    ctx.fillStyle = '#e07a1f';
+    roundRect(ctx, yes.x, yes.y, bw, bh, bh / 2);
+    ctx.fillStyle = '#d8d4e0';
+    roundRect(ctx, no.x, no.y, bw, bh, bh / 2);
+    ctx.font = `bold 15px ${FONT}`;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(touch ? 'はい' : 'はい (Enter)', yes.x + bw / 2, by + bh / 2 + 1);
+    ctx.fillStyle = '#3a3646';
+    ctx.fillText(touch ? 'いいえ' : 'いいえ (Esc)', no.x + bw / 2, by + bh / 2 + 1);
+    ctx.restore();
+    const toScreen = (r: ShareRect) => ({ x: r.x * k, y: r.y * k, w: r.w * k, h: r.h * k });
+    this.kioskButtons = { yes: toScreen(yes), no: toScreen(no) };
+  }
+
+  /** 「まだプレイしていますか？」（残り秒数つき） */
+  drawIdleWarning(left: number, touch: boolean): void {
+    const ctx = this.ctx;
+    const { w, h } = this.overlayBegin();
+    ctx.fillStyle = 'rgba(10,8,20,0.55)';
+    ctx.fillRect(0, 0, w, h);
+    const cw = Math.min(420, w - 40);
+    const chh = 150;
+    const x = w / 2 - cw / 2;
+    const y = h / 2 - chh / 2;
+    ctx.fillStyle = '#fff6d6';
+    roundRect(ctx, x, y, cw, chh, 14);
+    ctx.strokeStyle = '#e0a01f';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(x, y, cw, chh, 14);
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#7a4a00';
+    ctx.font = `bold 21px ${FONT}`;
+    ctx.fillText('⚠ まだプレイしていますか？', w / 2, y + 38);
+    ctx.fillStyle = '#3a3646';
+    ctx.font = `14px ${FONT}`;
+    ctx.fillText(`操作がないと、あと ${left} 秒でタイトルに戻ります`, w / 2, y + 76);
+    ctx.fillStyle = '#7a7686';
+    ctx.font = `12px ${FONT}`;
+    ctx.fillText(touch ? '画面をタッチすると続けられます' : 'どれかキーを押すと続けられます', w / 2, y + 108);
     ctx.restore();
   }
 
@@ -2556,7 +2663,7 @@ export class Renderer {
     ctx.restore(); // uiScale を解除
 
     // 最終結果が出たら「結果をシェア」ボタン（成績表の右下）
-    if (final && sinceFinal > 0.8) {
+    if (final && sinceFinal > 0.8 && !this.hideShare) {
       const s = uiScale;
       const bw = 132 * s;
       const bh = 28 * s;

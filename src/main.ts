@@ -5,7 +5,7 @@ import { Interview, type InterviewStats } from './interview';
 import { buildTestStage } from './level';
 import { Renderer, cssVar } from './render';
 import { StageSelect } from './select';
-import { STAGES, type StageId, cumulativeGpa, loadProgress, passed, recordClear, saveProgress, totalCredits } from './stages';
+import { STAGES, type StageId, cumulativeGpa, loadProgress, newProgress, passed, recordClear, saveProgress, totalCredits } from './stages';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
@@ -64,6 +64,68 @@ function howtoNext(): void {
 }
 
 // LINE などが前のページ情報を覚えていても、新しい共有カードが出るよう URL を少し変えておく（開くページは同じ）
+// ───────────── 展示用の体験モード ─────────────
+// ステージ選択で F10 を押すと切り替え。オンのあいだは、30 秒操作がないと「まだプレイしていますか？」を出し、
+// そこからさらに 20 秒操作がないと、成績を消してステージ選択に戻る（次の人が最初から遊べるように）
+const KIOSK_KEY = 'gpa5-kiosk';
+export const KIOSK = { warnAfter: 30, resetAfter: 50 } as const;
+let kiosk = (() => {
+  try {
+    return localStorage.getItem(KIOSK_KEY) === '1';
+  } catch {
+    return false;
+  }
+})();
+/** 体験モードの切り替えを確かめている（on: オンにするか / off: 解除するか） */
+let kioskAsk: 'on' | 'off' | null = null;
+/** 最後に操作してからの秒数 */
+let idle = 0;
+
+function setKiosk(on: boolean): void {
+  kiosk = on;
+  try {
+    if (on) localStorage.setItem(KIOSK_KEY, '1');
+    else localStorage.removeItem(KIOSK_KEY);
+  } catch {
+    // 保存できなくても、このページを開いているあいだは有効
+  }
+  if (on) kioskReset();
+  select.say(on ? '体験モードをオンにしました' : '体験モードを解除しました', '#9ee6ff');
+}
+
+/** 成績と遊び方の既読を消して、ステージ選択に戻す（次の人のため） */
+function kioskReset(): void {
+  game = null;
+  interview = null;
+  interviewNext = null;
+  howto = null;
+  stageId = null;
+  recorded = false;
+  testMode = false;
+  select.progress = newProgress();
+  saveProgress(select.progress);
+  try {
+    localStorage.removeItem(HOWTO_KEY);
+  } catch {
+    // 何もしない
+  }
+  select.cursor = 0;
+  select.open();
+  input.menuMode = true;
+  idle = 0;
+}
+
+/** 無操作で戻す必要があるか（もう最初の状態でステージ選択にいるなら数えない） */
+function kioskCounting(): boolean {
+  if (!kiosk || kioskAsk) return false;
+  const fresh = !game && !interview && !howto && Object.keys(select.progress.records).length === 0;
+  return !fresh;
+}
+
+input.onActivity = () => {
+  idle = 0;
+};
+
 const GAME_URL = 'https://4k-bros.vercel.app/?share';
 
 /** いまの結果（成績表かおしまいの画面）をシェアする */
@@ -91,6 +153,7 @@ function shareResult(): void {
 }
 
 function hitShare(x: number, y: number): boolean {
+  if (kiosk) return false;
   const b = renderer.shareButton;
   return !!b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
 }
@@ -264,6 +327,16 @@ async function toggleFullscreen(): Promise<void> {
 }
 
 input.onTap = (x, y) => {
+  if (kioskAsk) {
+    const yes = renderer.kioskButtons.yes;
+    const no = renderer.kioskButtons.no;
+    const inside = (b: { x: number; y: number; w: number; h: number } | null) => !!b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
+    if (inside(yes)) {
+      setKiosk(kioskAsk === 'on');
+      kioskAsk = null;
+    } else if (inside(no)) kioskAsk = null;
+    return;
+  }
   if (hitShare(x, y)) {
     shareResult();
     return;
@@ -293,8 +366,20 @@ input.onTap = (x, y) => {
   }
 };
 input.onKey = (code) => {
+  // 体験モードの切り替え（ステージ選択の画面だけ）
+  if (kioskAsk) {
+    if (code === 'Enter' || code === 'KeyY') {
+      setKiosk(kioskAsk === 'on');
+      kioskAsk = null;
+    } else if (code === 'Escape' || code === 'KeyN' || code === 'F10') kioskAsk = null;
+    return;
+  }
+  if (code === 'F10' && !game && !interview && !howto) {
+    kioskAsk = kiosk ? 'off' : 'on';
+    return;
+  }
   if (code === 'KeyF') void toggleFullscreen();
-  if (code === 'KeyS' && renderer.shareButton) shareResult();
+  if (code === 'KeyS' && renderer.shareButton && !kiosk) shareResult();
   if (howto && (code === 'Enter' || code === 'Space')) {
     howtoNext();
     return;
@@ -312,10 +397,18 @@ function frame(now: number): void {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   const state = input.read();
+  // 体験モード：押しっぱなしも操作とみなす
+  if (Object.values(state).some(Boolean)) idle = 0;
+  if (kioskCounting()) {
+    idle += dt;
+    if (idle >= KIOSK.resetAfter) kioskReset();
+  } else idle = 0;
   if (!portraitTouch.matches) {
     acc += dt;
     while (acc >= STEP) {
-      if (howto) {
+      if (kioskAsk) {
+        // 体験モードの確認中は止めておく
+      } else if (howto) {
         // 遊び方を出しているあいだは何も進めない（次へはタップか Space・Enter）
       } else if (interview) {
         interview.update(STEP, state);
@@ -334,10 +427,14 @@ function frame(now: number): void {
       acc -= STEP;
     }
   }
+  renderer.hideShare = kiosk;
   if (interview) renderer.drawInterview(interview, input.touchMode, dt);
   else if (game) renderer.draw(game, input, dt);
   else renderer.drawSelect(select, input.touchMode, dt);
   if (howto) renderer.drawHowto(howto.page, input.touchMode);
+  if (kiosk && !game && !interview && !howto) renderer.drawKioskBadge();
+  if (kioskAsk) renderer.drawKioskAsk(kioskAsk, input.touchMode);
+  if (kiosk && idle >= KIOSK.warnAfter) renderer.drawIdleWarning(Math.ceil(KIOSK.resetAfter - idle), input.touchMode);
   input.tapZones = renderer.shareButton && game ? [renderer.shareButton] : [];
   requestAnimationFrame(frame);
 }
@@ -345,5 +442,5 @@ requestAnimationFrame(frame);
 
 // テスト・デバッグ用
 Object.assign(window as object, {
-  __app: { get game() { return game; }, get interview() { return interview; }, get howto() { return howto; }, renderer, select, startStage, startInterview, backToSelect },
+  __app: { get game() { return game; }, get interview() { return interview; }, get howto() { return howto; }, get kiosk() { return kiosk; }, get idle() { return idle; }, set idle(v: number) { idle = v; }, renderer, select, startStage, startInterview, backToSelect },
 });

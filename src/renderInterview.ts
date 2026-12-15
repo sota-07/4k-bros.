@@ -14,6 +14,8 @@ export interface InterviewDrawOpts {
   /** 経過時間（秒） */
   t: number;
   touch: boolean;
+  /** シェアボタンを出すか（体験モードでは出さない） */
+  share?: boolean;
   /** 主人公の立ち絵（縁取り付き） */
   hero: HTMLCanvasElement;
 }
@@ -684,7 +686,7 @@ function drawEnding(ctx: CanvasRenderingContext2D, iv: Interview, o: InterviewDr
     }
   }
   let share: ShareRect | null = null;
-  if (t > 1.2) {
+  if (t > 1.2 && o.share !== false) {
     const bw = 150;
     const bh = 34;
     share = { x: w - bw - 18, y: Math.round(h * 0.06) + 12, w: bw, h: bh };

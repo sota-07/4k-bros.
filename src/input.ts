@@ -49,6 +49,8 @@ export class Input {
   /** 画面上部（HUD のボタンなど）をタップしたとき */
   onTap: (x: number, y: number) => void = () => {};
   onKey: (code: string) => void = () => {};
+  /** キー・タッチ・マウスで何か操作があったとき（体験モードの無操作タイマー用） */
+  onActivity: () => void = () => {};
   /** メニュー画面のときは、どこをタップしても onTap に渡す（コントローラーは使わない） */
   menuMode = false;
   /** ゲーム中でも、ここを押したらコントローラーではなく onTap に渡す（リザルトのシェアボタンなど） */
@@ -57,7 +59,8 @@ export class Input {
   constructor(private el: HTMLElement) {
     this.touchMode = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
     window.addEventListener('keydown', (e) => {
-      if (KEYMAP[e.code] || e.code === 'KeyR' || e.code === 'Enter') e.preventDefault();
+      if (KEYMAP[e.code] || e.code === 'KeyR' || e.code === 'Enter' || e.code === 'F10') e.preventDefault();
+      this.onActivity();
       if (!e.repeat) this.onKey(e.code);
       this.keys.add(e.code);
       this.touchMode = false;
@@ -69,6 +72,7 @@ export class Input {
     });
 
     el.addEventListener('pointerdown', (e) => {
+      this.onActivity();
       if (e.pointerType === 'touch') this.touchMode = true;
       const inZone = this.tapZones.some((z) => e.clientX >= z.x && e.clientX <= z.x + z.w && e.clientY >= z.y && e.clientY <= z.y + z.h);
       if (inZone || this.menuMode || (e.pointerType === 'mouse' && !this.touchMode)) {
@@ -84,6 +88,7 @@ export class Input {
     el.addEventListener('pointermove', (e) => {
       const t = this.touches.get(e.pointerId);
       if (!t) return;
+      this.onActivity();
       t.x = e.clientX;
       t.y = e.clientY;
       e.preventDefault();
