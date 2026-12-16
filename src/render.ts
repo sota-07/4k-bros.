@@ -5,6 +5,7 @@ import { type ButtonId, BUTTON_LABEL, type Input } from './input';
 import { type DecorKind, TILE, Tile, isSolidTile, tileAt } from './level';
 import type { Interview } from './interview';
 import { type ShareRect, drawInterviewScene, drawShareButton } from './renderInterview';
+import { ACTIONS, getBinds, keyName, keysText } from './keybind';
 import type { StageSelect } from './select';
 import { PLAYER_ROWS, PLAYER_SPRITE_W, type PlayerPose, type PlayerSprites, VOMIT_MOUTH, bakePlayerSprites } from './sprites';
 import { STAGES, cumulativeGpa, isUnlocked, totalCredits, unlockHint } from './stages';
@@ -44,8 +45,9 @@ export class Renderer {
   /** 体験モードの確認の「はい／いいえ」 */
   kioskButtons: { yes: ShareRect | null; no: ShareRect | null } = { yes: null, no: null };
   /** ステージ選択の「あそびかた」ボタンと、体験モードの「データリセット」ボタン */
-  menuButtons: { howto: ShareRect | null; reset: ShareRect | null } = { howto: null, reset: null };
-  private touchMode = false;
+  menuButtons: { howto: ShareRect | null; reset: ShareRect | null; keys: ShareRect | null } = { howto: null, reset: null, keys: null };
+  /** キー設定の画面で押せる場所 */
+  keybindHits: { slots: { row: number; col: number; r: ShareRect }[]; reset: ShareRect | null; close: ShareRect | null } = { slots: [], reset: null, close: null };
   /** ステージ選択のカード（CSS px） */
   selectCards: { index: number; x: number; y: number; w: number; h: number }[] = [];
   canFullscreen = false;
@@ -65,7 +67,6 @@ export class Renderer {
   draw(game: Game, input: Input, dt: number): void {
     this.t += dt;
     this.shareButton = null;
-    this.touchMode = input.touchMode;
     const ctx = this.ctx;
     const cw = ctx.canvas.width;
     const ch = ctx.canvas.height;
@@ -1652,6 +1653,113 @@ export class Renderer {
     ctx.restore();
   }
 
+  // ───────────── キー設定 ─────────────
+
+  /** row: 0..6 が操作、7 が下のボタン。col: 0・1（キー 1・キー 2 / 初期設定・閉じる） */
+  drawKeybind(ui: { row: number; col: number; waiting: boolean; message: string }): void {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    const sw = ctx.canvas.width / this.dpr;
+    const sh = ctx.canvas.height / this.dpr;
+    ctx.fillStyle = 'rgba(10,8,20,0.78)';
+    ctx.fillRect(0, 0, sw, sh);
+    const k = clamp(Math.min(sw / 560, sh / 380), 0.7, 1.8);
+    ctx.scale(k, k);
+    const w = sw / k;
+    const h = sh / k;
+    const cw = Math.min(470, w - 30);
+    const ch = Math.min(360, h - 20);
+    const x = w / 2 - cw / 2;
+    const y = h / 2 - ch / 2;
+    ctx.fillStyle = '#fbf7ec';
+    roundRect(ctx, x, y, cw, ch, 14);
+    ctx.fillStyle = '#2c3a5a';
+    ctx.beginPath();
+    ctx.roundRect(x, y, cw, 36, [14, 14, 0, 0]);
+    ctx.fill();
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#ffcf33';
+    ctx.font = `bold 16px ${FONT}`;
+    ctx.fillText('⌨ キー設定', x + 16, y + 19);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#c8d0e0';
+    ctx.font = `11px ${FONT}`;
+    ctx.fillText('クリックしてからキーを押すと変更', x + cw - 16, y + 19);
+
+    const hits: typeof this.keybindHits = { slots: [], reset: null, close: null };
+    const toScreen = (r: ShareRect): ShareRect => ({ x: r.x * k, y: r.y * k, w: r.w * k, h: r.h * k });
+    const binds = getBinds();
+    const top = y + 46;
+    const rowH = Math.min(32, (ch - 46 - 84) / ACTIONS.length);
+    const labelW = cw * 0.34;
+    const slotW = (cw - 32 - labelW - 12) / 2;
+    // 見出し
+    ctx.fillStyle = '#8a8698';
+    ctx.font = `11px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('キー 1', x + 16 + labelW + slotW / 2, top - 2);
+    ctx.fillText('キー 2', x + 16 + labelW + 12 + slotW * 1.5, top - 2);
+    ACTIONS.forEach((a, i) => {
+      const ry = top + 8 + i * rowH;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#2a2a33';
+      ctx.font = `bold 13px ${FONT}`;
+      ctx.fillText(a.label, x + 18, ry + rowH / 2 - 1);
+      for (const col of [0, 1] as const) {
+        const r = { x: x + 16 + labelW + col * (slotW + 12), y: ry + 2, w: slotW, h: rowH - 6 };
+        const sel = ui.row === i && ui.col === col;
+        const wait = sel && ui.waiting;
+        ctx.fillStyle = wait ? '#ffcf33' : sel ? '#2c3a5a' : '#e6e2ee';
+        roundRect(ctx, r.x, r.y, r.w, r.h, 7);
+        ctx.fillStyle = wait ? '#2a2a33' : sel ? '#ffffff' : '#2a2a33';
+        ctx.textAlign = 'center';
+        ctx.font = `bold 13px ${FONT}`;
+        ctx.fillText(wait ? 'キーを押してね…' : keyName(binds[a.id][col]), r.x + r.w / 2, r.y + r.h / 2 + 1);
+        hits.slots.push({ row: i, col, r: toScreen(r) });
+      }
+    });
+    // メッセージ
+    const by = y + ch - 44;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#b8641e';
+    ctx.font = `12px ${FONT}`;
+    ctx.fillText(
+      ui.message || (ui.waiting ? 'Esc で取り消し・Backspace で空にする' : '↑↓←→ でえらんで Enter で変更・Esc で閉じる'),
+      w / 2,
+      by - 14,
+    );
+    // 下のボタン
+    const bw = 150;
+    const bh = 32;
+    const reset = { x: w / 2 - bw - 8, y: by, w: bw, h: bh };
+    const close = { x: w / 2 + 8, y: by, w: bw, h: bh };
+    const selReset = ui.row === ACTIONS.length && ui.col === 0;
+    const selClose = ui.row === ACTIONS.length && ui.col === 1;
+    ctx.fillStyle = selReset ? '#2c3a5a' : '#d8d4e0';
+    roundRect(ctx, reset.x, reset.y, bw, bh, bh / 2);
+    ctx.fillStyle = selClose ? '#c25e0c' : '#e07a1f';
+    roundRect(ctx, close.x, close.y, bw, bh, bh / 2);
+    ctx.font = `bold 13px ${FONT}`;
+    ctx.fillStyle = selReset ? '#ffffff' : '#3a3646';
+    ctx.fillText('初期設定に戻す', reset.x + bw / 2, by + bh / 2 + 1);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('閉じる', close.x + bw / 2, by + bh / 2 + 1);
+    if (selClose || selReset) {
+      ctx.strokeStyle = '#2c3a5a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      const r = selReset ? reset : close;
+      ctx.roundRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, (bh + 6) / 2);
+      ctx.stroke();
+    }
+    hits.reset = toScreen(reset);
+    hits.close = toScreen(close);
+    this.keybindHits = hits;
+    ctx.restore();
+  }
+
   // ───────────── 遊び方（はじめて 1 年を遊ぶときの 2 ページ） ─────────────
 
   drawHowto(page: number, touch: boolean): void {
@@ -1692,7 +1800,12 @@ export class Renderer {
       page === 0
         ? touch
           ? [['左の十字キー', '移動'], ['A', 'ジャンプ'], ['B', 'ダッシュ'], ['X', 'つかむ・投げる']]
-          : [['A / D', '移動'], ['W・Space', 'ジャンプ'], ['Shift・J', 'ダッシュ'], ['E・K', 'つかむ・投げる']]
+          : [
+              [`${keyName(getBinds().left[0] ?? getBinds().left[1])} / ${keyName(getBinds().right[0] ?? getBinds().right[1])}`, '移動'],
+              [keysText('jump'), 'ジャンプ'],
+              [keysText('dash'), 'ダッシュ'],
+              [keysText('grab'), 'つかむ・投げる'],
+            ]
         : [['コイン', '単位。「必」のコインは必修'], ['敵・転落', '単位と GPA がダウン'], ['ゴール', '必修をそろえてゴールで進級'], ['目標', '4年間で124単位、そして卒業！']];
     const rowH = Math.min(36, (chh - 38 - 62 - tip) / rows.length);
     const keyW = page === 0 ? 118 : 92;
@@ -1746,7 +1859,7 @@ export class Renderer {
   drawSelect(sel: StageSelect, touch: boolean, dt: number): void {
     this.t += dt;
     this.shareButton = null;
-    this.menuButtons = { howto: null, reset: null };
+    this.menuButtons = { howto: null, reset: null, keys: null };
     const ctx = this.ctx;
     const cw = ctx.canvas.width;
     const ch = ctx.canvas.height;
@@ -1875,24 +1988,41 @@ export class Renderer {
       }
     });
 
-    // あそびかた（操作説明）ボタン
+    // あそびかた（操作説明）ボタンと、キー設定ボタン（キーボードで遊んでいるとき）
     {
-      const bh = Math.min(92, cardH * 0.7);
-      const r = { x: x0 - gap - helpW, y: y0 + cardH / 2 - bh / 2, w: helpW, h: bh };
+      const colH = Math.min(cardH, 140);
+      const colY = y0 + cardH / 2 - colH / 2;
+      const bx = x0 - gap - helpW;
+      const oneH = touch ? Math.min(92, cardH * 0.7) : (colH - 8) / 2;
+      const r = { x: bx, y: touch ? y0 + cardH / 2 - oneH / 2 : colY, w: helpW, h: oneH };
+      const iconY = touch ? r.y + r.h * 0.34 : r.y + r.h * 0.36;
       ctx.fillStyle = 'rgba(18,122,132,0.92)';
       roundRect(ctx, r.x, r.y, r.w, r.h, 12);
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(r.x + r.w / 2, r.y + r.h * 0.34, 13, 0, Math.PI * 2);
+      ctx.arc(r.x + r.w / 2, iconY, touch ? 13 : 10, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#127a84';
-      ctx.font = `bold 17px ${FONT}`;
-      ctx.fillText('?', r.x + r.w / 2, r.y + r.h * 0.34 + 1);
+      ctx.font = `bold ${touch ? 17 : 13}px ${FONT}`;
+      ctx.fillText('?', r.x + r.w / 2, iconY + 1);
       ctx.fillStyle = '#ffffff';
       ctx.font = `bold 11px ${FONT}`;
-      ctx.fillText('あそび', r.x + r.w / 2, r.y + r.h * 0.66);
-      ctx.fillText(touch ? 'かた' : 'かた(H)', r.x + r.w / 2, r.y + r.h * 0.66 + 14);
+      if (touch) {
+        ctx.fillText('あそび', r.x + r.w / 2, r.y + r.h * 0.66);
+        ctx.fillText('かた', r.x + r.w / 2, r.y + r.h * 0.66 + 14);
+      } else ctx.fillText('あそびかた', r.x + r.w / 2, r.y + r.h * 0.76);
       this.menuButtons.howto = r;
+      if (!touch) {
+        const k = { x: bx, y: colY + oneH + 8, w: helpW, h: oneH };
+        ctx.fillStyle = 'rgba(60,70,110,0.92)';
+        roundRect(ctx, k.x, k.y, k.w, k.h, 12);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `bold 18px ${FONT}`;
+        ctx.fillText('⌨', k.x + k.w / 2, k.y + k.h * 0.38);
+        ctx.font = `bold 11px ${FONT}`;
+        ctx.fillText('キー設定', k.x + k.w / 2, k.y + k.h * 0.76);
+        this.menuButtons.keys = k;
+      }
     }
 
     // お知らせ
@@ -2189,7 +2319,9 @@ export class Renderer {
 
   private drawKeyHelp(w: number, h: number): void {
     const ctx = this.ctx;
-    const text = 'A/D 移動　W・Space ジャンプ　Shift・J ダッシュ　E・K つかむ/投げる　（ダッシュとつかむは方向キーで向きを指定）';
+    const b = getBinds();
+    const lr = `${keyName(b.left[0] ?? b.left[1])}/${keyName(b.right[0] ?? b.right[1])}`;
+    const text = `${lr} 移動　${keysText('jump')} ジャンプ　${keysText('dash')} ダッシュ　${keysText('grab')} つかむ/投げる　（ダッシュとつかむは方向キーで向きを指定）`;
     ctx.font = `12px ${FONT}`;
     const tw = ctx.measureText(text).width;
     ctx.fillStyle = 'rgba(20,18,32,0.5)';
@@ -2709,7 +2841,7 @@ export class Renderer {
       const bw = 132 * s;
       const bh = 28 * s;
       const r = { x: w / 2 + (pw / 2 - 14) * s - bw, y: h / 2 + (ph / 2 - 12) * s - bh, w: bw, h: bh };
-      drawShareButton(ctx, r, this.touchMode, 12.5 * s);
+      drawShareButton(ctx, r, 12.5 * s);
       this.shareButton = r;
     }
 

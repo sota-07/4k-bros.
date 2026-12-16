@@ -1,5 +1,6 @@
 // キーボードと、スマホ用の半透明コントローラー
 import { type InputState, emptyInput } from './game';
+import { actionsOf, isBound } from './keybind';
 
 export type ButtonId = 'A' | 'B' | 'X' | 'Y';
 
@@ -15,22 +16,6 @@ export interface PadLayout {
   buttons: Record<ButtonId, { x: number; y: number; r: number }>;
 }
 
-const KEYMAP: Record<string, (keyof InputState)[]> = {
-  KeyA: ['left'],
-  ArrowLeft: ['left'],
-  KeyD: ['right'],
-  ArrowRight: ['right'],
-  KeyW: ['jump', 'up'],
-  ArrowUp: ['up'],
-  KeyS: ['down'],
-  ArrowDown: ['down'],
-  Space: ['jump'],
-  ShiftLeft: ['dash'],
-  ShiftRight: ['dash'],
-  KeyJ: ['dash'],
-  KeyE: ['grab'],
-  KeyK: ['grab'],
-};
 
 interface TouchPoint {
   x: number;
@@ -59,7 +44,7 @@ export class Input {
   constructor(private el: HTMLElement) {
     this.touchMode = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
     window.addEventListener('keydown', (e) => {
-      if (KEYMAP[e.code] || e.code === 'KeyR' || e.code === 'Enter' || e.code === 'F10') e.preventDefault();
+      if (isBound(e.code) || e.code === 'KeyR' || e.code === 'Enter' || e.code === 'F10') e.preventDefault();
       this.onActivity();
       if (!e.repeat) this.onKey(e.code);
       this.keys.add(e.code);
@@ -132,7 +117,7 @@ export class Input {
 
   read(): InputState {
     const s = emptyInput();
-    for (const code of this.keys) for (const k of KEYMAP[code] ?? []) s[k] = true;
+    for (const code of this.keys) for (const k of actionsOf(code)) s[k] = true;
 
     this.pressedButtons.clear();
     this.padVector = { x: 0, y: 0 };

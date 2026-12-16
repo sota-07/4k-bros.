@@ -2,6 +2,7 @@ import { Game } from './game';
 import { formatGpa, makeReport } from './grading';
 import { Input } from './input';
 import { Interview, type InterviewStats } from './interview';
+import { ACTIONS, RESERVED, assign, clearSlot, isBound, normalize, resetBinds } from './keybind';
 import { buildTestStage } from './level';
 import { Renderer, cssVar } from './render';
 import { StageSelect } from './select';
@@ -44,6 +45,62 @@ function chooseStage(id: StageId): void {
     return;
   }
   startStage(id);
+}
+
+/** キー設定の画面（ステージ選択から開く） */
+let keybind: { row: number; col: number; waiting: boolean; message: string } | null = null;
+
+function openKeybind(): void {
+  keybind = { row: 0, col: 0, waiting: false, message: '' };
+  input.menuMode = true;
+}
+
+/** キー設定の画面でキーが押されたとき */
+function keybindKey(code: string): void {
+  const kb = keybind!;
+  if (kb.waiting) {
+    const action = ACTIONS[kb.row]!.id;
+    const slot = kb.col as 0 | 1;
+    if (code === 'Escape') {
+      kb.waiting = false;
+      kb.message = '';
+    } else if (code === 'Backspace' || code === 'Delete') {
+      clearSlot(action, slot);
+      kb.waiting = false;
+      kb.message = '';
+    } else if (RESERVED.has(normalize(code))) {
+      kb.message = 'そのキーは使えません（メニュー用）';
+    } else {
+      assign(action, slot, code);
+      kb.waiting = false;
+      kb.message = '';
+    }
+    return;
+  }
+  kb.message = '';
+  const last = ACTIONS.length;
+  if (code === 'Escape') {
+    keybind = null;
+    return;
+  }
+  if (code === 'ArrowUp') kb.row = (kb.row + last) % (last + 1);
+  else if (code === 'ArrowDown') kb.row = (kb.row + 1) % (last + 1);
+  else if (code === 'ArrowLeft' || code === 'ArrowRight') kb.col = kb.col === 0 ? 1 : 0;
+  else if (code === 'Enter' || code === 'Space') keybindSelect();
+  else if ((code === 'Backspace' || code === 'Delete') && kb.row < last) clearSlot(ACTIONS[kb.row]!.id, kb.col as 0 | 1);
+}
+
+/** いま選んでいる場所を決定 */
+function keybindSelect(): void {
+  const kb = keybind!;
+  if (kb.row < ACTIONS.length) {
+    kb.waiting = true;
+    return;
+  }
+  if (kb.col === 0) {
+    resetBinds();
+    kb.message = '初期設定に戻しました';
+  } else keybind = null;
 }
 
 /** ステージ選択から、遊び方だけを見る */
@@ -333,6 +390,23 @@ async function toggleFullscreen(): Promise<void> {
 }
 
 input.onTap = (x, y) => {
+  if (keybind) {
+    const hits = renderer.keybindHits;
+    const inside = (b: { x: number; y: number; w: number; h: number } | null) => !!b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
+    const slot = hits.slots.find((s) => inside(s.r));
+    if (slot) {
+      keybind.row = slot.row;
+      keybind.col = slot.col;
+      keybind.waiting = true;
+      keybind.message = '';
+    } else if (inside(hits.reset)) {
+      keybind.row = ACTIONS.length;
+      keybind.col = 0;
+      keybindSelect();
+    } else if (inside(hits.close)) keybind = null;
+    else if (keybind.waiting) keybind.waiting = false;
+    return;
+  }
   if (kioskAsk) {
     const yes = renderer.kioskButtons.yes;
     const no = renderer.kioskButtons.no;
@@ -347,6 +421,10 @@ input.onTap = (x, y) => {
     const inside = (b: { x: number; y: number; w: number; h: number } | null) => !!b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
     if (inside(renderer.menuButtons.howto)) {
       openHowto();
+      return;
+    }
+    if (inside(renderer.menuButtons.keys)) {
+      openKeybind();
       return;
     }
     if (kiosk && inside(renderer.menuButtons.reset)) {
@@ -384,6 +462,10 @@ input.onTap = (x, y) => {
   }
 };
 input.onKey = (code) => {
+  if (keybind) {
+    keybindKey(code);
+    return;
+  }
   // 体験モードの切り替え（ステージ選択の画面だけ）
   if (kioskAsk) {
     if (code === 'Enter' || code === 'KeyY') {
@@ -392,7 +474,9 @@ input.onKey = (code) => {
     } else if (code === 'Escape' || code === 'KeyN' || code === 'F10') kioskAsk = null;
     return;
   }
-  if (code === 'KeyH' && !game && !interview && !howto) {
+  // R・F・S・H のショートカットは、そのキーを操作に割り当てていないときだけ
+  const shortcut = !isBound(code);
+  if (code === 'KeyH' && shortcut && !game && !interview && !howto) {
     openHowto();
     return;
   }
@@ -400,15 +484,15 @@ input.onKey = (code) => {
     kioskAsk = kiosk ? 'off' : 'on';
     return;
   }
-  if (code === 'KeyF') void toggleFullscreen();
-  if (code === 'KeyS' && renderer.shareButton && !kiosk) shareResult();
+  if (code === 'KeyF' && shortcut) void toggleFullscreen();
+  if (code === 'KeyS' && shortcut && renderer.shareButton && !kiosk) shareResult();
   if (howto && (code === 'Enter' || code === 'Space')) {
     howtoNext();
     return;
   }
   if (interview && code === 'Escape') interview.done = true;
   if (!game) return;
-  if (code === 'KeyR') game.reset();
+  if (code === 'KeyR' && shortcut) game.reset();
   if (code === 'Escape') backToSelect();
 };
 
@@ -428,8 +512,8 @@ function frame(now: number): void {
   if (!portraitTouch.matches) {
     acc += dt;
     while (acc >= STEP) {
-      if (kioskAsk) {
-        // 体験モードの確認中は止めておく
+      if (kioskAsk || keybind) {
+        // 体験モードの確認中・キー設定中は止めておく
       } else if (howto) {
         // 遊び方を出しているあいだは何も進めない（次へはタップか Space・Enter）
       } else if (interview) {
@@ -455,6 +539,7 @@ function frame(now: number): void {
   else renderer.drawSelect(select, input.touchMode, dt);
   if (howto) renderer.drawHowto(howto.page, input.touchMode);
   if (kiosk && !game && !interview && !howto) renderer.drawKioskBadge();
+  if (keybind) renderer.drawKeybind(keybind);
   if (kioskAsk) renderer.drawKioskAsk(kioskAsk, input.touchMode);
   if (kiosk && idle >= KIOSK.warnAfter) renderer.drawIdleWarning(Math.ceil(KIOSK.resetAfter - idle), input.touchMode);
   input.tapZones = renderer.shareButton && game ? [renderer.shareButton] : [];

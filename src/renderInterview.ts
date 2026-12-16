@@ -690,14 +690,14 @@ function drawEnding(ctx: CanvasRenderingContext2D, iv: Interview, o: InterviewDr
     const bw = 150;
     const bh = 34;
     share = { x: w - bw - 18, y: Math.round(h * 0.06) + 12, w: bw, h: bh };
-    drawShareButton(ctx, share, o.touch);
+    drawShareButton(ctx, share);
   }
   ctx.restore();
   return share;
 }
 
 /** 「結果をシェア」ボタン（リザルトとおしまいの画面で共通） */
-export function drawShareButton(ctx: CanvasRenderingContext2D, r: ShareRect, touch: boolean, fs = 14): void {
+export function drawShareButton(ctx: CanvasRenderingContext2D, r: ShareRect, fs = 14): void {
   ctx.save();
   ctx.fillStyle = '#1d9bf0';
   ctx.beginPath();
@@ -707,7 +707,7 @@ export function drawShareButton(ctx: CanvasRenderingContext2D, r: ShareRect, tou
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.font = `bold ${fs}px ${FONT}`;
-  ctx.fillText(touch ? '結果をシェア' : '結果をシェア (S)', r.x + r.w / 2, r.y + r.h / 2 + 1);
+  ctx.fillText('結果をシェア', r.x + r.w / 2, r.y + r.h / 2 + 1);
   ctx.restore();
 }
 
