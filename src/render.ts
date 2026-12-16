@@ -43,6 +43,8 @@ export class Renderer {
   hideShare = false;
   /** 体験モードの確認の「はい／いいえ」 */
   kioskButtons: { yes: ShareRect | null; no: ShareRect | null } = { yes: null, no: null };
+  /** ステージ選択の「あそびかた」ボタンと、体験モードの「データリセット」ボタン */
+  menuButtons: { howto: ShareRect | null; reset: ShareRect | null } = { howto: null, reset: null };
   private touchMode = false;
   /** ステージ選択のカード（CSS px） */
   selectCards: { index: number; x: number; y: number; w: number; h: number }[] = [];
@@ -1553,18 +1555,27 @@ export class Renderer {
     return { w: sw / k, h: sh / k };
   }
 
-  /** ステージ選択の左下に「体験モード」 */
+  /** ステージ選択の左上に「体験モード」と「データリセット」ボタン */
   drawKioskBadge(): void {
     const ctx = this.ctx;
-    const { h } = this.overlayBegin();
-    const x = 10 + this.safe.left;
+    ctx.save();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.textBaseline = 'middle';
+    const x = 8 + this.safe.left;
     ctx.fillStyle = 'rgba(0,120,170,0.85)';
-    roundRect(ctx, x, h - 34, 92, 24, 12);
+    roundRect(ctx, x, 8, 96, 22, 11);
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
     ctx.font = `bold 12px ${FONT}`;
-    ctx.fillText('体験モード', x + 46, h - 21);
+    ctx.fillText('体験モード', x + 48, 19.5);
+    // データリセット（1 ボタンで成績を消して最初から）
+    const r = { x, y: 36, w: 96, h: 26 };
+    ctx.fillStyle = 'rgba(200,50,60,0.92)';
+    roundRect(ctx, r.x, r.y, r.w, r.h, 13);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('データリセット', r.x + r.w / 2, r.y + r.h / 2 + 1);
     ctx.restore();
+    this.menuButtons.reset = r;
   }
 
   /** 体験モードにする／解除するかの確認 */
@@ -1735,6 +1746,7 @@ export class Renderer {
   drawSelect(sel: StageSelect, touch: boolean, dt: number): void {
     this.t += dt;
     this.shareButton = null;
+    this.menuButtons = { howto: null, reset: null };
     const ctx = this.ctx;
     const cw = ctx.canvas.width;
     const ch = ctx.canvas.height;
@@ -1783,7 +1795,9 @@ export class Renderer {
     const right = w - this.safe.right - 16;
     const n = STAGES.length;
     const gap = 10;
-    const cardW = Math.min(124, (right - left - gap * (n - 1)) / n);
+    // 1 年のカードの左に「あそびかた」ボタンを置く（左右対称に場所をあける）
+    const helpW = 58;
+    const cardW = Math.min(124, (right - left - 2 * (helpW + gap) - gap * (n - 1)) / n);
     const heroSpace = compact ? 68 : 78;
     const maxCardH = Math.max(106, h - (panelY + panelH + heroSpace) - 38);
     const cardH = Math.min(150, h * 0.44, maxCardH);
@@ -1860,6 +1874,26 @@ export class Renderer {
         ctx.drawImage(img, cx - (img.width * k) / 2, y - img.height * k - 6, img.width * k, img.height * k);
       }
     });
+
+    // あそびかた（操作説明）ボタン
+    {
+      const bh = Math.min(92, cardH * 0.7);
+      const r = { x: x0 - gap - helpW, y: y0 + cardH / 2 - bh / 2, w: helpW, h: bh };
+      ctx.fillStyle = 'rgba(18,122,132,0.92)';
+      roundRect(ctx, r.x, r.y, r.w, r.h, 12);
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(r.x + r.w / 2, r.y + r.h * 0.34, 13, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#127a84';
+      ctx.font = `bold 17px ${FONT}`;
+      ctx.fillText('?', r.x + r.w / 2, r.y + r.h * 0.34 + 1);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `bold 11px ${FONT}`;
+      ctx.fillText('あそび', r.x + r.w / 2, r.y + r.h * 0.66);
+      ctx.fillText(touch ? 'かた' : 'かた(H)', r.x + r.w / 2, r.y + r.h * 0.66 + 14);
+      this.menuButtons.howto = r;
+    }
 
     // お知らせ
     if (sel.notice) {

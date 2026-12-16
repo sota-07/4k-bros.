@@ -46,6 +46,12 @@ function chooseStage(id: StageId): void {
   startStage(id);
 }
 
+/** ステージ選択から、遊び方だけを見る */
+function openHowto(): void {
+  howto = { page: 0, then: null };
+  input.menuMode = true;
+}
+
 function howtoNext(): void {
   if (!howto) return;
   if (howto.page === 0) {
@@ -337,6 +343,18 @@ input.onTap = (x, y) => {
     } else if (inside(no)) kioskAsk = null;
     return;
   }
+  if (!game && !interview && !howto) {
+    const inside = (b: { x: number; y: number; w: number; h: number } | null) => !!b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
+    if (inside(renderer.menuButtons.howto)) {
+      openHowto();
+      return;
+    }
+    if (kiosk && inside(renderer.menuButtons.reset)) {
+      kioskReset();
+      select.say('データをリセットしました', '#9ee6ff');
+      return;
+    }
+  }
   if (hitShare(x, y)) {
     shareResult();
     return;
@@ -372,6 +390,10 @@ input.onKey = (code) => {
       setKiosk(kioskAsk === 'on');
       kioskAsk = null;
     } else if (code === 'Escape' || code === 'KeyN' || code === 'F10') kioskAsk = null;
+    return;
+  }
+  if (code === 'KeyH' && !game && !interview && !howto) {
+    openHowto();
     return;
   }
   if (code === 'F10' && !game && !interview && !howto) {
