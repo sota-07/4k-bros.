@@ -1708,7 +1708,7 @@ export class Renderer {
       ctx.fillStyle = '#b8641e';
       ctx.textAlign = 'center';
       ctx.font = `bold 13px ${FONT}`;
-      ctx.fillText('💡 過去問・エナジー・メガビタは、つかんで敵に投げられる！', x + cw / 2, by - 16);
+      ctx.fillText('💡 エビデンス・エナジー・メガビタは、つかんで敵に投げられる！', x + cw / 2, by - 16);
     }
     ctx.fillStyle = '#e07a1f';
     roundRect(ctx, bx, by, bw, bh, bh / 2);
