@@ -1657,7 +1657,8 @@ export class Renderer {
     const w = sw / k;
     const h = sh / k;
     const cw = Math.min(440, w - 40);
-    const chh = Math.min(260, h - 36);
+    const tip = page === 0 ? 26 : 0;
+    const chh = Math.min(260 + tip, h - 36);
     const x = w / 2 - cw / 2;
     const y = h / 2 - chh / 2;
     ctx.fillStyle = '#fbf7ec';
@@ -1682,7 +1683,7 @@ export class Renderer {
           ? [['左の十字キー', '移動'], ['A', 'ジャンプ'], ['B', 'ダッシュ'], ['X', 'つかむ・投げる']]
           : [['A / D', '移動'], ['W・Space', 'ジャンプ'], ['Shift・J', 'ダッシュ'], ['E・K', 'つかむ・投げる']]
         : [['コイン', '単位。「必」のコインは必修'], ['敵・転落', '単位と GPA がダウン'], ['ゴール', '必修をそろえてゴールで進級'], ['目標', '4年間で124単位、そして卒業！']];
-    const rowH = Math.min(36, (chh - 38 - 62) / rows.length);
+    const rowH = Math.min(36, (chh - 38 - 62 - tip) / rows.length);
     const keyW = page === 0 ? 118 : 92;
     rows.forEach(([k, v], i) => {
       const ry = y + 50 + i * rowH;
@@ -1703,6 +1704,12 @@ export class Renderer {
     const bh = 34;
     const bx = x + cw / 2 - bw / 2;
     const by = y + chh - bh - 14;
+    if (tip) {
+      ctx.fillStyle = '#b8641e';
+      ctx.textAlign = 'center';
+      ctx.font = `bold 13px ${FONT}`;
+      ctx.fillText('💡 過去問・エナジー・メガビタは、つかんで敵に投げられる！', x + cw / 2, by - 16);
+    }
     ctx.fillStyle = '#e07a1f';
     roundRect(ctx, bx, by, bw, bh, bh / 2);
     ctx.fillStyle = '#ffffff';
